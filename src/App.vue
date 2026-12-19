@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
-  Aim, Coin, Connection, DataAnalysis, Expand, Fold,
+  Aim, Coin, Connection, DataAnalysis, Expand,
   FolderOpened, HelpFilled, Histogram, Monitor, Operation, Plus, Refresh,
   Search, Setting, Timer, Tools, TrendCharts,
 } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { Service } from "./mygo";
+import appIcon from "../resources/icon.png";
+import { appInfo } from "./app-info";
 import { useRoute, useRouter } from "vue-router";
 import { navRoutes } from "./router";
+import QueryWorkbench from "./QueryWorkbench.vue";
+import MonitoringPage from "./MonitoringPage.vue";
+import type { Connection as InstanceConnection } from "./feature-api";
 
 type DatabaseRow = {
   id: number;
@@ -42,17 +47,20 @@ function loadProfiles(): ConnectionProfile[] {
 const savedProfiles = loadProfiles();
 const profiles = ref<ConnectionProfile[]>(savedProfiles);
 const profileName = ref(localStorage.getItem("etsdb-active-profile") || "本地实例");
+const instanceName = ref(profileName.value);
 const apiBase = ref(localStorage.getItem("etsdb-api-base") || "http://127.0.0.1:8080");
 const authUsername = ref(localStorage.getItem("etsdb-auth-username") || "");
 const authPassword = ref("");
 const authToken = ref("");
 const authMode = ref<"anonymous" | "basic" | "token">(authUsername.value ? "basic" : "anonymous");
+const instanceConnection = ref<InstanceConnection>([apiBase.value, authUsername.value, "", ""]);
 const connected = ref(false);
 const busy = ref(false);
 const connectionDialog = ref(false);
 const createDatabaseDialog = ref(false);
 const creatingDatabase = ref(false);
 const isSidebarCollapsed = ref(false);
+const aboutDialog = ref(false);
 const databases = ref<DatabaseRow[]>([]);
 const stats = ref<Record<string, unknown>>({});
 const lastUpdated = ref("");
@@ -86,6 +94,24 @@ const visibleDatabases = computed(() => databases.value.filter((database) =>
   database.name.toLowerCase().includes(searchText.value.trim().toLowerCase()),
 ));
 const databaseCount = computed(() => databases.value.filter((database) => !database.system).length);
+const uptimeValue = computed(() => {
+  const value = stats.value.uptime;
+  if (typeof value !== "string") return "—";
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)(s|ms|µs|μs|us|ns))?$/.exec(value);
+  if (!match || !value) return "—";
+  const secondsPerUnit: Record<string, number> = { s: 1, ms: 0.001, µs: 0.000001, μs: 0.000001, us: 0.000001, ns: 0.000000001 };
+  const totalSeconds = Math.floor(Number(match[1] || 0) * 3600 + Number(match[2] || 0) * 60
+    + Number(match[3] || 0) * (secondsPerUnit[match[4] || "s"] ?? 1));
+  if (!Number.isSafeInteger(totalSeconds)) return "—";
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor(totalSeconds % 86400 / 3600);
+  const minutes = Math.floor(totalSeconds % 3600 / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) return `${days} 天 ${hours} 小时 ${minutes} 分`;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分 ${seconds} 秒`;
+  if (minutes > 0) return `${minutes} 分 ${seconds} 秒`;
+  return `${seconds} 秒`;
+});
 const storageValue = computed(() => {
   const bytes = Number(stats.value.lsm_bytes || 0) + Number(stats.value.value_log_bytes || 0);
   if (!Number.isFinite(bytes) || bytes <= 0) return "—";
@@ -107,11 +133,11 @@ async function refreshData() {
   errorMessage.value = "";
   statsError.value = "";
   try {
-    const auth = [authUsername.value, authPassword.value, authToken.value] as const;
-    const health = await Service.health(apiBase.value, ...auth);
+    const connection = instanceConnection.value;
+    const health = await Service.health(...connection);
     const [databaseList, instanceStats] = await Promise.all([
-      Service.databases(apiBase.value, ...auth),
-      Service.stats(apiBase.value, ...auth).catch((error) => {
+      Service.databases(...connection),
+      Service.stats(...connection).catch((error) => {
         if (sequence === refreshSequence) {
           const message = error instanceof Error ? error.message : "统计接口不可用";
           statsError.value = /endpoint not found/i.test(message)
@@ -155,6 +181,11 @@ function saveConnection() {
   localStorage.setItem("etsdb-active-profile", profile.name);
   localStorage.setItem("etsdb-api-base", apiBase.value);
   localStorage.setItem("etsdb-auth-username", authUsername.value);
+  connected.value = false;
+  databases.value = [];
+  stats.value = {};
+  instanceName.value = profile.name;
+  instanceConnection.value = [apiBase.value, authUsername.value, authPassword.value, authToken.value];
   connectionDialog.value = false;
   refreshData();
 }
@@ -169,7 +200,7 @@ async function submitDatabase() {
   if (!name) return;
   creatingDatabase.value = true;
   try {
-    await Service.createDatabase(apiBase.value, authUsername.value, authPassword.value, authToken.value, name, databaseForm.value.precision, databaseForm.value.timezone,
+    await Service.createDatabase(...instanceConnection.value, name, databaseForm.value.precision, databaseForm.value.timezone,
       databaseForm.value.retention, databaseForm.value.compressionWindow);
     createDatabaseDialog.value = false;
     ElMessage.success(`数据库「${name}」已创建`);
@@ -188,13 +219,13 @@ onMounted(refreshData);
   <div class="studio-shell" :class="{ 'sidebar-collapsed': isSidebarCollapsed }">
     <aside class="sidebar">
       <div class="brand-lockup">
-        <div class="brand-mark"><span></span><span></span><span></span><span></span></div>
-        <div><div class="brand-name">ETSDB<span>STUDIO</span></div><div class="brand-caption">TIME SERIES CONSOLE</div></div>
+        <img class="brand-mark" :src="appIcon" alt="" draggable="false" />
+        <div><div class="brand-name">ETSDB<span>STUDIO</span></div></div>
       </div>
 
       <button class="connection-card" @click="connectionDialog = true">
         <span class="connection-indicator" :class="{ online: connected }"></span>
-        <span class="connection-copy"><strong>{{ connected ? profileName : "未连接实例" }}</strong><small>{{ apiBase.replace(/^https?:\/\//, "") }}</small></span>
+        <span class="connection-copy"><strong>{{ connected ? instanceName : "未连接实例" }}</strong><small>{{ instanceConnection[0].replace(/^https?:\/\//, "") }}</small></span>
         <el-icon><Setting /></el-icon>
       </button>
 
@@ -213,21 +244,26 @@ onMounted(refreshData);
       </el-menu>
 
       <div class="sidebar-bottom">
-        <div class="help-card"><div class="help-icon"><el-icon><HelpFilled /></el-icon></div><div><strong>需要帮助？</strong><p>查看 ETSDB 使用文档</p></div><el-icon class="help-arrow"><Expand /></el-icon></div>
-        <div class="user-profile"><div class="avatar">E</div><div class="user-copy"><strong>本地工作空间</strong><small>个人实例</small></div><el-icon><Operation /></el-icon></div>
+        <el-tooltip content="帮助与关于" placement="right" :disabled="!isSidebarCollapsed">
+          <button type="button" class="about-button" aria-label="帮助与关于" @click="aboutDialog = true">
+            <el-icon><HelpFilled /></el-icon><span>帮助与关于</span>
+          </button>
+        </el-tooltip>
       </div>
     </aside>
 
     <main class="main-area">
       <header class="topbar">
         <div class="topbar-leading">
-          <el-button class="collapse-button topbar-collapse-button" text :icon="isSidebarCollapsed ? Expand : Fold" :aria-label="isSidebarCollapsed ? '展开菜单' : '折叠菜单'" :title="isSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="isSidebarCollapsed = !isSidebarCollapsed" />
+          <el-button class="collapse-button topbar-collapse-button" text :aria-expanded="!isSidebarCollapsed" :aria-label="isSidebarCollapsed ? '展开菜单' : '折叠菜单'" :title="isSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="isSidebarCollapsed = !isSidebarCollapsed">
+            <el-icon>
+            <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <!-- Icon from Reicon by REICON - https://github.com/dqev/reicon/blob/main/LICENSE -->
+              <path fill="currentColor" fill-rule="evenodd" d="M6.268 3.25c-.813 0-1.469 0-2 .043c-.546.045-1.026.14-1.47.366a3.75 3.75 0 0 0-1.64 1.639c-.226.444-.32.924-.365 1.47C.75 7.3.75 7.956.75 8.769v6.464c0 .813 0 1.469.043 2c.045.546.14 1.026.366 1.47a3.75 3.75 0 0 0 1.639 1.64c.444.226.924.32 1.47.365c.531.043 1.187.043 2 .043h11.464c.813 0 1.469 0 2-.043c.546-.045 1.026-.14 1.47-.366a3.75 3.75 0 0 0 1.64-1.639c.226-.444.32-.924.365-1.47c.043-.531.043-1.187.043-2V8.768c0-.813 0-1.469-.043-2c-.045-.546-.14-1.026-.366-1.47a3.75 3.75 0 0 0-1.639-1.64c-.444-.226-.924-.32-1.47-.365c-.531-.043-1.187-.043-2-.043zm.982 1.5H6.3c-.852 0-1.447 0-1.91.038c-.453.037-.714.107-.911.207a2.25 2.25 0 0 0-.984.984c-.1.197-.17.458-.207.912c-.037.462-.038 1.057-.038 1.909v6.4c0 .852 0 1.447.038 1.91c.037.453.107.714.207.912c.216.423.56.767.984.983c.197.1.458.17.912.207c.462.037 1.057.038 1.909.038h.95zm1.5 14.5V4.75h8.95c.852 0 1.447 0 1.91.038c.453.037.714.107.912.207c.423.216.767.56.983.984c.1.197.17.458.207.912c.037.462.038 1.057.038 1.909v6.4c0 .852 0 1.447-.038 1.91c-.038.453-.107.714-.207.912c-.216.423-.56.767-.983.983c-.198.1-.459.17-.913.207c-.462.037-1.057.038-1.909.038z" clip-rule="evenodd" />
+            </svg>
+            </el-icon>
+          </el-button>
           <div class="breadcrumbs"><span>工作区</span><el-icon><span class="crumb-chevron">/</span></el-icon><strong>{{ activeNav }}</strong></div>
-        </div>
-        <div class="top-actions">
-          <button class="global-search" @click="navigateTo('databases')"><el-icon><Search /></el-icon><span>搜索数据库</span></button>
-          <div class="top-divider"></div>
-          <div class="top-avatar">E</div>
         </div>
       </header>
 
@@ -263,7 +299,7 @@ onMounted(refreshData);
           </article>
           <article class="metric-card">
             <div class="metric-top"><span class="metric-label">运行周期</span><span class="metric-icon amber-icon"><el-icon><Timer /></el-icon></span></div>
-            <div class="metric-value uptime-value">{{ stats.uptime || "—" }}</div>
+            <div class="metric-value uptime-value">{{ uptimeValue }}</div>
             <div class="metric-foot"><span>当前服务进程运行时间</span></div>
           </article>
         </div>
@@ -303,6 +339,8 @@ onMounted(refreshData);
         <footer class="page-footer"><span>© {{ new Date().getFullYear() }} 大连图扑物联科技有限公司</span><a href="https://www.iotopo.com" target="_blank" rel="noopener noreferrer">https://www.iotopo.com</a></footer>
       </section>
 
+      <QueryWorkbench v-else-if="activeRouteName === 'query'" :connection="instanceConnection" :databases="databases" :connected="connected" @connect="connectionDialog = true" />
+      <MonitoringPage v-else-if="activeRouteName === 'monitoring'" :connection="instanceConnection" :connected="connected" @connect="connectionDialog = true" />
       <section v-else class="page-content routed-page" :class="{ 'databases-page': activeRouteName === 'databases' }">
         <div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-dot"></span> ETSDB WORKSPACE</div><h1>{{ activeNav }}</h1><p>{{ activeRouteName === "databases" ? "管理实例中的逻辑数据库。" : "此功能页面已接入导航，功能正在构建中。" }}</p></div><el-button v-if="activeRouteName === 'databases'" type="primary" :icon="Plus" class="primary-button" @click="createDatabase">新建数据库</el-button></div>
         <section v-if="activeRouteName === 'databases'" class="panel databases-panel full-databases-panel">
@@ -316,6 +354,19 @@ onMounted(refreshData);
       </section>
     </main>
 
+    <el-dialog v-model="aboutDialog" title="关于 ETSDB Studio" width="400px" class="about-dialog">
+      <div class="about-content">
+        <img :src="appIcon" alt="ETSDB Studio Logo" class="about-logo" draggable="false" />
+        <h2>ETSDB Studio</h2>
+        <dl class="about-details">
+          <div><dt>版本号</dt><dd>{{ appInfo.version }}</dd></div>
+          <div><dt>发布日期</dt><dd>{{ appInfo.releaseDate }}</dd></div>
+        </dl>
+        <p class="about-copyright">© {{ appInfo.releaseDate.slice(0, 4) }} {{ appInfo.copyright }}<br />保留所有权利</p>
+      </div>
+      <template #footer><el-button @click="aboutDialog = false">关闭</el-button></template>
+    </el-dialog>
+
     <el-dialog v-model="connectionDialog" title="连接 ETSDB 实例" width="460px" class="connection-dialog">
       <p class="dialog-description">保存多个实例地址。密码和 Token 仅用于本次会话，不会写入配置文件。</p>
       <el-form label-position="top">
@@ -324,11 +375,13 @@ onMounted(refreshData);
         <el-form-item v-if="profiles.length" label="配置名称"><el-input v-model="profileName" placeholder="为当前连接命名" /></el-form-item>
         <el-form-item label="服务地址"><el-input v-model="apiBase" placeholder="http://127.0.0.1:8080" @keyup.enter="saveConnection"><template #prefix><el-icon><Connection /></el-icon></template></el-input></el-form-item>
         <el-form-item label="认证方式">
-          <div class="auth-options" role="group" aria-label="选择认证方式">
-            <button type="button" class="auth-option" :class="{ selected: authMode === 'anonymous' }" :aria-pressed="authMode === 'anonymous'" @click="authMode = 'anonymous'"><strong>匿名</strong><span>开放访问</span></button>
-            <button type="button" class="auth-option" :class="{ selected: authMode === 'basic' }" :aria-pressed="authMode === 'basic'" @click="authMode = 'basic'"><strong>用户名密码</strong><span>Basic Auth</span></button>
-            <button type="button" class="auth-option" :class="{ selected: authMode === 'token' }" :aria-pressed="authMode === 'token'" @click="authMode = 'token'"><strong>Token</strong><span>Bearer Token</span></button>
-          </div>
+          <el-segmented
+            v-model="authMode"
+            class="auth-mode-segments"
+            :options="[{ label: '匿名', value: 'anonymous' }, { label: '用户名密码', value: 'basic' }, { label: 'Token', value: 'token' }]"
+            aria-label="选择认证方式"
+            block
+          />
         </el-form-item>
         <template v-if="authMode === 'basic'"><div class="form-grid"><el-form-item label="用户名"><el-input v-model="authUsername" placeholder="用户名" /></el-form-item><el-form-item label="密码"><el-input v-model="authPassword" type="password" show-password placeholder="密码" /></el-form-item></div></template>
         <el-form-item v-else-if="authMode === 'token'" label="Bearer Token"><el-input v-model="authToken" type="password" show-password placeholder="输入访问 Token" /></el-form-item>

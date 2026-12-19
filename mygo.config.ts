@@ -1,10 +1,14 @@
 import { defineConfig } from "mygo-cli";
+import { appInfo } from "./src/app-info.ts";
 
 export default defineConfig({
   name: "ETSDB Studio",
   identifier: "com.example.etsdbstudio",
-  version: "0.1.0",
-  windows: { icon: "design/app-icon/etsdb-studio-icon.ico" },
+  version: appInfo.version,
+  windows: {
+    icon: "design/app-icon/etsdb-studio-icon.ico",
+    installerInclude: "packaging/windows-languages.nsh",
+  },
   // `mygo dev` runs devCommand and loads devUrl; `mygo build` runs
   // buildCommand and embeds frontendDist into the app.
   devUrl: "http://localhost:5173",

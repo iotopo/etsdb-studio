@@ -75,7 +75,7 @@ func (Service) Stats(baseURL, username, password, token string) (map[string]any,
 
 func (Service) DatabaseStats(baseURL, username, password, token, database string) (map[string]any, error) {
 	var result map[string]any
-	err := request(baseURL, username, password, token, http.MethodGet, "/databases/"+url.PathEscape(database)+"/stats", nil, &result)
+	err := request(baseURL, username, password, token, http.MethodGet, "/databases/"+apiPathSegment(database)+"/stats", nil, &result)
 	return result, err
 }
 
@@ -130,12 +130,14 @@ func request(baseURL, username, password, token, method, path string, body io.Re
 				}
 			}
 		}
-		return fmt.Errorf("ETSDB API 请求失败：%s", message)
+		return fmt.Errorf("ETSDB API 请求失败（HTTP %d）：%s", response.StatusCode, message)
 	}
 	if target == nil || response.StatusCode == http.StatusNoContent {
 		return nil
 	}
-	if err := json.NewDecoder(response.Body).Decode(target); err != nil {
+	decoder := json.NewDecoder(response.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("无法解析 ETSDB 响应：%w", err)
 	}
 	return nil
@@ -150,7 +152,9 @@ func main() {
 			Height:          760,
 			MinWidth:        1000,
 			MinHeight:       620,
-			BackgroundColor: "#f4f7fb",
+			BackgroundColor: "#f8fafc",
+			TitleBarStyle:   mygo.TitleBarHidden,
+			TitleBarHeight:  38,
 			StateKey:        "main",
 			URL:             "/",
 		})

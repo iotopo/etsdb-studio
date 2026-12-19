@@ -20,6 +20,53 @@ export interface Health {
   status: string;
 }
 
+export interface MonitoringConfig {
+  enabled: boolean;
+  interval: string;
+  retention: string;
+}
+
+export interface QueryField {
+  name: string;
+  aggregate?: string;
+  alias?: string;
+}
+
+export interface QueryRequest {
+  table: string;
+  fields?: QueryField[];
+  tags?: Record<string, string>;
+  since?: string;
+  until?: string;
+  interval?: string;
+  fill?: string;
+  fill_value?: number;
+  limit: number;
+  offset?: number;
+  reverse?: boolean;
+}
+
+export interface QueryResult {
+  series: QuerySeries[];
+}
+
+export interface QuerySeries {
+  series_id: string;
+  tags: Record<string, string>;
+  columns: string[];
+  values: unknown[][];
+}
+
+export interface TableField {
+  name: string;
+  type: string;
+}
+
+export interface TablePage {
+  tables: string[];
+  next?: string;
+}
+
 // ---- Services ----
 
 export const Service = {
@@ -27,5 +74,9 @@ export const Service = {
   databaseStats: bind<[string, string, string, string, string], Record<string, unknown>>("Service.DatabaseStats", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   databases: bind<[string, string, string, string], Database[]>("Service.Databases", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   health: bind<[string, string, string, string], Health>("Service.Health", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  monitoring: bind<[string, string, string, string], MonitoringConfig>("Service.Monitoring", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  query: bind<[string, string, string, string, string, QueryRequest], QueryResult>("Service.Query", (baseURL: string, username: string, password: string, token: string, database: string, query: QueryRequest) => [baseURL, username, password, token, database, query]),
+  schema: bind<[string, string, string, string, string, string], TableField[]>("Service.Schema", (baseURL: string, username: string, password: string, token: string, database: string, table: string) => [baseURL, username, password, token, database, table]),
   stats: bind<[string, string, string, string], Record<string, unknown>>("Service.Stats", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  tables: bind<[string, string, string, string, string, string, string], TablePage>("Service.Tables", (baseURL: string, username: string, password: string, token: string, database: string, search: string, cursor: string) => [baseURL, username, password, token, database, search, cursor]),
 } as const;
