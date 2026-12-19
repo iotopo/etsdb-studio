@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">ETSDB Studio</title>
+  <defs>
+    <linearGradient id="tile" x1="24" y1="18" x2="226" y2="242" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#467FBE" />
+      <stop offset="1" stop-color="#285485" />
+    </linearGradient>
+    <mask id="seam" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">
+      <rect width="256" height="256" fill="white" />
+      <path d="M45 111C61 136 95 151 125 136L183 107Q201 98 211 82" fill="none" stroke="black" stroke-width="12" />
+      <path d="M45 147C49 168 83 183 128 183S207 168 211 147" fill="none" stroke="black" stroke-width="10" />
+    </mask>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#tile)" />
+  <rect x="11" y="11" width="234" height="234" rx="53" fill="none" stroke="white" stroke-opacity=".20" stroke-width="2" />
+  <path d="M51 81C51 61.1 85.5 47 128 47S205 61.1 205 81V177C205 196.9 170.5 211 128 211S51 196.9 51 177Z" fill="white" mask="url(#seam)" />
+  <ellipse cx="128" cy="81" rx="65" ry="22" fill="#BFEAFF" />
+</svg>
