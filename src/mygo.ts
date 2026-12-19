@@ -79,4 +79,5 @@ export const Service = {
   schema: bind<[string, string, string, string, string, string], TableField[]>("Service.Schema", (baseURL: string, username: string, password: string, token: string, database: string, table: string) => [baseURL, username, password, token, database, table]),
   stats: bind<[string, string, string, string], Record<string, unknown>>("Service.Stats", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   tables: bind<[string, string, string, string, string, string, string], TablePage>("Service.Tables", (baseURL: string, username: string, password: string, token: string, database: string, search: string, cursor: string) => [baseURL, username, password, token, database, search, cursor]),
+  validateTimezone: bind<[string], void>("Service.ValidateTimezone", (name: string) => [name]),
 } as const;

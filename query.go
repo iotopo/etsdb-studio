@@ -1,13 +1,14 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
+	"time"
+
+	etsdb "git.iotopo.com/iotopo/etsdb-client-go.git"
 )
 
 type TablePage struct {
@@ -57,33 +58,31 @@ type MonitoringConfig struct {
 	Retention string `json:"retention"`
 }
 
-func apiPathSegment(name string) string {
-	if name == "." || name == ".." {
-		return strings.Repeat("%2E", len(name))
-	}
-	return url.PathEscape(name)
-}
-
 func (Service) Tables(baseURL, username, password, token, database, search, cursor string) (TablePage, error) {
-	params := url.Values{"limit": {"100"}}
-	if search != "" {
-		params.Set("contains", search)
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.TablePage, error) {
+		return c.ListTables(context.Background(), database, etsdb.TableListOptions{Limit: 100, Contains: search, Cursor: cursor})
+	})
+	if err != nil {
+		return TablePage{}, err
 	}
-	if cursor != "" {
-		params.Set("cursor", cursor)
-	}
-	var result TablePage
-	err := request(baseURL, username, password, token, http.MethodGet, "/databases/"+apiPathSegment(database)+"/tables?"+params.Encode(), nil, &result)
-	return result, err
+	return TablePage{Tables: result.Tables, Next: result.Next}, nil
 }
 
 func (Service) Schema(baseURL, username, password, token, database, table string) ([]TableField, error) {
-	var result struct {
-		Fields []TableField `json:"fields"`
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) ([]etsdb.FieldSchema, error) {
+		return c.GetTableSchema(context.Background(), database, table)
+	})
+	if err != nil {
+		return nil, err
 	}
-	path := "/databases/" + apiPathSegment(database) + "/tables/" + apiPathSegment(table) + "/schema"
-	err := request(baseURL, username, password, token, http.MethodGet, path, nil, &result)
-	return result.Fields, err
+	var fields []TableField
+	if result != nil {
+		fields = make([]TableField, 0, len(result))
+	}
+	for _, field := range result {
+		fields = append(fields, TableField{Name: field.Name, Type: field.Type})
+	}
+	return fields, nil
 }
 
 func (Service) Query(baseURL, username, password, token, database string, query QueryRequest) (QueryResult, error) {
@@ -94,14 +93,36 @@ func (Service) Query(baseURL, username, password, token, database string, query 
 	if query.Offset < 0 || query.Offset > 1<<53-1 {
 		return QueryResult{}, fmt.Errorf("偏移行数须为 JavaScript 安全整数范围内的非负整数")
 	}
-	body, err := json.Marshal(query)
+	since, err := queryTime(query.Since, "开始时间")
+	if err != nil {
+		return QueryResult{}, err
+	}
+	until, err := queryTime(query.Until, "结束时间")
+	if err != nil {
+		return QueryResult{}, err
+	}
+	input := etsdb.QueryRequest{
+		Table: query.Table, Tags: query.Tags, Since: since, Until: until, Interval: query.Interval,
+		Fill: etsdb.FillMode(query.Fill), Limit: int64(query.Limit), Offset: query.Offset, Reverse: query.Reverse,
+	}
+	if query.FillValue != nil {
+		input.FillValue = *query.FillValue
+	}
+	for _, field := range query.Fields {
+		input.Fields = append(input.Fields, etsdb.QueryField{Name: field.Name, Aggregate: etsdb.Aggregate(field.Aggregate), Alias: field.Alias})
+	}
+	response, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.QueryResult, error) {
+		return c.Query(context.Background(), database, input)
+	})
 	if err != nil {
 		return QueryResult{}, err
 	}
 	var result QueryResult
-	path := "/databases/" + apiPathSegment(database) + "/query"
-	if err := request(baseURL, username, password, token, http.MethodPost, path, bytes.NewReader(body), &result); err != nil {
-		return QueryResult{}, err
+	if response.Series != nil {
+		result.Series = make([]QuerySeries, 0, len(response.Series))
+	}
+	for _, series := range response.Series {
+		result.Series = append(result.Series, QuerySeries{SeriesID: series.SeriesID, Tags: series.Tags, Columns: series.Columns, Values: series.Values})
 	}
 	// Keep integer values outside JavaScript's exact range readable in the result table.
 	const maxSafeInteger = 1<<53 - 1
@@ -120,8 +141,23 @@ func (Service) Query(baseURL, username, password, token, database string, query 
 	return result, nil
 }
 
+func queryTime(value, label string) (*time.Time, error) {
+	if value == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return nil, fmt.Errorf("%s须为有效的 RFC3339 日期时间：%w", label, err)
+	}
+	return &parsed, nil
+}
+
 func (Service) Monitoring(baseURL, username, password, token string) (MonitoringConfig, error) {
-	var result MonitoringConfig
-	err := request(baseURL, username, password, token, http.MethodGet, "/monitoring", nil, &result)
-	return result, err
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.MonitoringConfig, error) {
+		return c.GetMonitoringConfig(context.Background())
+	})
+	if err != nil {
+		return MonitoringConfig{}, err
+	}
+	return MonitoringConfig{Enabled: result.Enabled, Interval: result.Interval, Retention: result.Retention}, nil
 }

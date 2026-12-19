@@ -21,8 +21,8 @@ func TestRequestUsesBearerTokenAndAcceptsAPIPrefixURL(t *testing.T) {
 	}))
 	defer server.Close()
 
-	var health Health
-	if err := request(server.URL+apiPrefix, "", "", "access-token", http.MethodGet, "/health", nil, &health); err != nil {
+	health, err := (Service{}).Health(server.URL+apiPrefix, "", "", "access-token")
+	if err != nil {
 		t.Fatalf("request returned error: %v", err)
 	}
 	if health.Status != "ok" {
@@ -40,8 +40,7 @@ func TestRequestUsesBasicAuthentication(t *testing.T) {
 	}))
 	defer server.Close()
 
-	var health Health
-	if err := request(server.URL, "studio-user", "secret", "", http.MethodGet, "/health", nil, &health); err != nil {
+	if _, err := (Service{}).Health(server.URL, "studio-user", "secret", ""); err != nil {
 		t.Fatalf("request returned error: %v", err)
 	}
 }
@@ -68,7 +67,7 @@ func TestRequestReturnsNestedAPIErrorMessage(t *testing.T) {
 	}))
 	defer server.Close()
 
-	err := request(server.URL, "", "", "", http.MethodGet, "/health", nil, nil)
+	_, err := (Service{}).Health(server.URL, "", "", "")
 	if err == nil || !strings.Contains(err.Error(), "authentication required") {
 		t.Fatalf("expected nested API error message, got %v", err)
 	}

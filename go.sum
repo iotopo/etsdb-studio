@@ -1,3 +1,5 @@
+git.iotopo.com/iotopo/etsdb-client-go.git v0.0.0-20261219162418-f9b57f757bf4 h1:tp7E5TjQLn020Ag6qkmU3jhDWPIHbJvcaakCdvAXhlo=
+git.iotopo.com/iotopo/etsdb-client-go.git v0.0.0-20261219162418-f9b57f757bf4/go.mod h1:U0QkU4Dme3OiGERsFZbx5RnMtShYIK4TU8smoO23Q+M=
 github.com/cloudflare/circl v1.6.2 h1:hL7VBpHHKzrV5WTfHCaBsgx/HGbBYlgrwvNXEVDYYsQ=
 github.com/cloudflare/circl v1.6.2/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=

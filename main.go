@@ -2,14 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	etsdb "git.iotopo.com/iotopo/etsdb-client-go.git"
 	"github.com/egoist/mygo"
 )
 
@@ -36,111 +38,110 @@ type Database struct {
 }
 
 func (Service) Health(baseURL, username, password, token string) (Health, error) {
-	var result Health
-	err := request(baseURL, username, password, token, http.MethodGet, "/health", nil, &result)
-	return result, err
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.HealthStatus, error) {
+		return c.GetHealth(context.Background())
+	})
+	if err != nil {
+		return Health{}, err
+	}
+	return Health{Status: result.Status}, nil
 }
 
 func (Service) Databases(baseURL, username, password, token string) ([]Database, error) {
-	var result struct {
-		Databases []Database `json:"databases"`
-	}
-	if err := request(baseURL, username, password, token, http.MethodGet, "/databases", nil, &result); err != nil {
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) ([]etsdb.DatabaseInfo, error) {
+		return c.ListDatabases(context.Background())
+	})
+	if err != nil {
 		return nil, err
 	}
-	return result.Databases, nil
+	var databases []Database
+	if result != nil {
+		databases = make([]Database, 0, len(result))
+	}
+	for _, database := range result {
+		databases = append(databases, databaseView(database))
+	}
+	return databases, nil
+}
+
+func databaseView(database etsdb.DatabaseInfo) Database {
+	return Database{
+		ID: database.ID, Name: database.Name, Precision: database.Precision, Timezone: database.Timezone,
+		Retention: database.Retention, CompressionWindow: database.CompressionWindow, State: database.State,
+		System: database.System, ExpiredBefore: database.ExpiredBefore.Format(time.RFC3339Nano),
+	}
 }
 
 func (Service) CreateDatabase(baseURL, username, password, token, name, precision, timezone, retention, compressionWindow string) (Database, error) {
-	body, err := json.Marshal(map[string]string{
-		"name":               name,
-		"precision":          precision,
-		"timezone":           timezone,
-		"retention":          retention,
-		"compression_window": compressionWindow,
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.DatabaseInfo, error) {
+		return c.CreateDatabase(context.Background(), etsdb.CreateDatabaseRequest{
+			Name: name, Precision: precision, Timezone: timezone, Retention: retention, CompressionWindow: compressionWindow,
+		})
 	})
 	if err != nil {
 		return Database{}, err
 	}
-	var result Database
-	err = request(baseURL, username, password, token, http.MethodPost, "/databases", bytes.NewReader(body), &result)
-	return result, err
+	return databaseView(*result), nil
 }
 
 func (Service) Stats(baseURL, username, password, token string) (map[string]any, error) {
-	var result map[string]any
-	err := request(baseURL, username, password, token, http.MethodGet, "/stats", nil, &result)
-	return result, err
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.StoreStats, error) {
+		return c.GetStats(context.Background())
+	})
+	if err != nil {
+		return nil, err
+	}
+	return statsView(result)
 }
 
 func (Service) DatabaseStats(baseURL, username, password, token, database string) (map[string]any, error) {
+	result, err := callClient(baseURL, username, password, token, func(c *etsdb.Client) (*etsdb.DatabaseStats, error) {
+		return c.GetDatabaseStats(context.Background(), database)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return statsView(result)
+}
+
+// Keep the frontend's JSON-shaped statistics contract and exact JSON numbers.
+func statsView(value any) (map[string]any, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
 	var result map[string]any
-	err := request(baseURL, username, password, token, http.MethodGet, "/databases/"+apiPathSegment(database)+"/stats", nil, &result)
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	err = decoder.Decode(&result)
 	return result, err
 }
 
-func request(baseURL, username, password, token, method, path string, body io.Reader, target any) error {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	baseURL = strings.TrimSuffix(baseURL, apiPrefix)
+func callClient[T any](baseURL, username, password, token string, call func(*etsdb.Client) (T, error)) (T, error) {
+	var zero T
+	baseURL = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), apiPrefix)
 	if baseURL == "" {
-		return fmt.Errorf("请先填写 ETSDB 服务地址")
+		return zero, fmt.Errorf("请先填写 ETSDB 服务地址")
 	}
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return fmt.Errorf("服务地址须以 http:// 或 https:// 开头")
+		return zero, fmt.Errorf("服务地址须以 http:// 或 https:// 开头")
 	}
-	endpoint := baseURL + apiPrefix + path
-	req, err := http.NewRequest(method, endpoint, body)
+	client, err := etsdb.NewClient(etsdb.Config{
+		BaseURL: baseURL, Username: username, Password: password, BearerToken: token, HTTPClient: httpClient,
+	})
 	if err != nil {
-		return err
+		return zero, fmt.Errorf("ETSDB 连接配置无效：%w", err)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	} else if username != "" || password != "" {
-		req.SetBasicAuth(username, password)
-	}
-	response, err := httpClient.Do(req)
+	result, err := call(client)
 	if err != nil {
-		return fmt.Errorf("无法连接 ETSDB 服务：%w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		message := response.Status
-		var apiError struct {
-			Error json.RawMessage `json:"error"`
+		var apiError *etsdb.APIError
+		if errors.As(err, &apiError) {
+			return zero, fmt.Errorf("ETSDB API 请求失败（HTTP %d）：%w", apiError.StatusCode, err)
 		}
-		if decodeErr := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&apiError); decodeErr == nil && len(apiError.Error) > 0 {
-			var text string
-			if json.Unmarshal(apiError.Error, &text) == nil && text != "" {
-				message = text
-			} else {
-				var detail struct {
-					Message string `json:"message"`
-					Code    string `json:"code"`
-				}
-				if json.Unmarshal(apiError.Error, &detail) == nil {
-					if detail.Message != "" {
-						message = detail.Message
-					} else if detail.Code != "" {
-						message = detail.Code
-					}
-				}
-			}
-		}
-		return fmt.Errorf("ETSDB API 请求失败（HTTP %d）：%s", response.StatusCode, message)
+		return zero, fmt.Errorf("ETSDB 请求失败：%w", err)
 	}
-	if target == nil || response.StatusCode == http.StatusNoContent {
-		return nil
-	}
-	decoder := json.NewDecoder(response.Body)
-	decoder.UseNumber()
-	if err := decoder.Decode(target); err != nil {
-		return fmt.Errorf("无法解析 ETSDB 响应：%w", err)
-	}
-	return nil
+	return result, nil
 }
 
 func main() {

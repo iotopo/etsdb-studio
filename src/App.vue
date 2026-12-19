@@ -13,6 +13,7 @@ import { useRoute, useRouter } from "vue-router";
 import { navRoutes } from "./router";
 import QueryWorkbench from "./QueryWorkbench.vue";
 import MonitoringPage from "./MonitoringPage.vue";
+import CreateDatabaseDialog from "./CreateDatabaseDialog.vue";
 import type { Connection as InstanceConnection } from "./feature-api";
 
 type DatabaseRow = {
@@ -58,7 +59,6 @@ const connected = ref(false);
 const busy = ref(false);
 const connectionDialog = ref(false);
 const createDatabaseDialog = ref(false);
-const creatingDatabase = ref(false);
 const isSidebarCollapsed = ref(false);
 const aboutDialog = ref(false);
 const databases = ref<DatabaseRow[]>([]);
@@ -67,7 +67,6 @@ const lastUpdated = ref("");
 const errorMessage = ref("");
 const statsError = ref("");
 const searchText = ref("");
-const databaseForm = ref({ name: "", precision: "ms", timezone: "UTC", retention: "0", compressionWindow: "1h" });
 let refreshSequence = 0;
 const route = useRoute();
 const router = useRouter();
@@ -191,25 +190,7 @@ function saveConnection() {
 }
 
 function createDatabase() {
-  databaseForm.value = { name: "", precision: "ms", timezone: "UTC", retention: "0", compressionWindow: "1h" };
   createDatabaseDialog.value = true;
-}
-
-async function submitDatabase() {
-  const name = databaseForm.value.name.trim();
-  if (!name) return;
-  creatingDatabase.value = true;
-  try {
-    await Service.createDatabase(...instanceConnection.value, name, databaseForm.value.precision, databaseForm.value.timezone,
-      databaseForm.value.retention, databaseForm.value.compressionWindow);
-    createDatabaseDialog.value = false;
-    ElMessage.success(`数据库「${name}」已创建`);
-    await refreshData();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "创建数据库失败");
-  } finally {
-    creatingDatabase.value = false;
-  }
 }
 
 onMounted(refreshData);
@@ -390,15 +371,7 @@ onMounted(refreshData);
       <template #footer><el-button @click="connectionDialog = false">取消</el-button><el-button type="primary" class="primary-button" :loading="busy" @click="saveConnection">连接实例</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="createDatabaseDialog" title="新建数据库" width="480px" class="connection-dialog">
-      <p class="dialog-description">创建一个 ETSDB 逻辑数据库。</p>
-      <el-form label-position="top" :model="databaseForm">
-        <el-form-item label="数据库名称" required><el-input v-model="databaseForm.name" placeholder="例如 production_metrics" maxlength="128" /></el-form-item>
-        <div class="form-grid"><el-form-item label="时间精度"><el-select v-model="databaseForm.precision"><el-option label="毫秒 (ms)" value="ms" /><el-option label="微秒 (us)" value="us" /><el-option label="纳秒 (ns)" value="ns" /><el-option label="秒 (s)" value="s" /></el-select></el-form-item><el-form-item label="时区"><el-input v-model="databaseForm.timezone" placeholder="UTC" /></el-form-item></div>
-        <div class="form-grid"><el-form-item label="数据保留期"><el-input v-model="databaseForm.retention" placeholder="0 表示无限" /></el-form-item><el-form-item label="压缩窗口"><el-input v-model="databaseForm.compressionWindow" placeholder="1h" /></el-form-item></div>
-      </el-form>
-      <template #footer><el-button @click="createDatabaseDialog = false">取消</el-button><el-button type="primary" class="primary-button" :loading="creatingDatabase" :disabled="!databaseForm.name.trim()" @click="submitDatabase">创建数据库</el-button></template>
-    </el-dialog>
+    <CreateDatabaseDialog v-model="createDatabaseDialog" :connection="instanceConnection" @created="refreshData" />
   </div>
 </template>
 

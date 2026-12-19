@@ -68,6 +68,9 @@ func TestQueryForwardsWindowAggregationAndZeroFill(t *testing.T) {
 		if body["interval"] != "5m" || body["offset"] != float64(50) || body["limit"] != float64(5001) || body["fill"] != "number" || body["fill_value"] != float64(0) || body["reverse"] == true {
 			t.Errorf("window query lost parameters: %#v", body)
 		}
+		if body["since"] != "2026-12-19T09:00:00.123456789+08:00" || body["until"] != "2026-12-19T10:00:00+08:00" {
+			t.Errorf("query time bounds changed: %#v", body)
+		}
 		fields := body["fields"].([]any)
 		first := fields[0].(map[string]any)
 		second := fields[1].(map[string]any)
@@ -79,7 +82,7 @@ func TestQueryForwardsWindowAggregationAndZeroFill(t *testing.T) {
 	defer server.Close()
 	zero := 0.0
 	_, err := (Service{}).Query(server.URL, "", "", "", "metrics", QueryRequest{
-		Table: "sensors", Since: "2026-12-19T09:00:00Z", Until: "2026-12-19T10:00:00Z",
+		Table: "sensors", Since: "2026-12-19T09:00:00.123456789+08:00", Until: "2026-12-19T10:00:00+08:00",
 		Interval: "5m", Offset: 50, Limit: 5001, Fill: "number", FillValue: &zero,
 		Fields: []QueryField{
 			{Name: "temperature", Aggregate: "avg", Alias: "temperature_avg"},
