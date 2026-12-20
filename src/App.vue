@@ -23,7 +23,7 @@ import AuthSetup from "./AuthSetup.vue";
 import type { Connection as InstanceConnection } from "./feature-api";
 
 type DatabaseRow = Database;
-type ConnectionProfile = { name: string; baseURL: string; username: string; authMode: "anonymous" | "basic" | "token" };
+type ConnectionProfile = { name: string; baseURL: string; username: string; authMode: "anonymous" | "basic" | "token"; rememberAuth: boolean };
 
 function loadProfiles(): ConnectionProfile[] {
   try {
@@ -35,7 +35,7 @@ function loadProfiles(): ConnectionProfile[] {
       const authMode = ["anonymous", "basic", "token"].includes(item.authMode)
         ? item.authMode as ConnectionProfile["authMode"]
         : username ? "basic" : "anonymous";
-      return [{ name: item.name, baseURL: item.baseURL, username, authMode }];
+      return [{ name: item.name, baseURL: item.baseURL, username, authMode, rememberAuth: item.rememberAuth === true }];
     });
   } catch {
     return [];
@@ -50,6 +50,10 @@ const apiBase = ref(localStorage.getItem("etsdb-api-base") || "http://127.0.0.1:
 const authUsername = ref(localStorage.getItem("etsdb-auth-username") || "");
 const authPassword = ref("");
 const authToken = ref("");
+const rememberAuth = ref(savedProfiles.find(profile => profile.name === profileName.value)?.rememberAuth ?? false);
+const credentialBusy = ref(false);
+const credentialError = ref("");
+let credentialRequest = 0;
 const authMode = ref<"anonymous" | "basic" | "token">(savedProfiles.find(profile => profile.name === profileName.value)?.authMode ?? (authUsername.value ? "basic" : "anonymous"));
 const instanceConnection = ref<InstanceConnection>([apiBase.value, authUsername.value, "", ""]);
 const connected = ref(false);
@@ -95,7 +99,7 @@ function navigateTo(name: string) {
   if (target) router.push({ name: target.name });
 }
 
-function applyProfile(name: string) {
+async function applyProfile(name: string) {
   const profile = profiles.value.find((item) => item.name === name);
   if (!profile) return;
   apiBase.value = profile.baseURL;
@@ -103,6 +107,67 @@ function applyProfile(name: string) {
   authPassword.value = "";
   authToken.value = "";
   authMode.value = profile.authMode;
+  rememberAuth.value = profile.rememberAuth;
+  await restoreCredential(profile);
+}
+
+async function restoreCredential(profile: ConnectionProfile) {
+  const request = ++credentialRequest;
+  credentialError.value = "";
+  credentialBusy.value = false;
+  if (!profile.rememberAuth || profile.authMode === "anonymous") return;
+  credentialBusy.value = true;
+  try {
+    const secret = await Service.savedCredential(profile.name, profile.baseURL, profile.authMode, profile.username);
+    if (request !== credentialRequest || profileName.value !== profile.name || apiBase.value !== profile.baseURL ||
+        authMode.value !== profile.authMode || authUsername.value !== profile.username || authPassword.value || authToken.value) return;
+    if (profile.authMode === "basic") authPassword.value = secret;
+    else authToken.value = secret;
+    if (!secret) credentialError.value = "已保存的认证信息不存在，请重新输入后连接。";
+  } catch (error) {
+    if (request === credentialRequest) credentialError.value = String(error);
+  } finally {
+    if (request === credentialRequest) credentialBusy.value = false;
+  }
+}
+
+function updateRememberedProfile(profile: ConnectionProfile, remembered: boolean) {
+  profiles.value = profiles.value.map(item => item.name === profile.name && item.baseURL === profile.baseURL &&
+    item.authMode === profile.authMode && item.username === profile.username ? { ...item, rememberAuth: remembered } : item);
+  localStorage.setItem("etsdb-connection-profiles", JSON.stringify(profiles.value));
+}
+
+async function clearSavedCredential() {
+  const profile = profiles.value.find(item => item.name === profileName.value);
+  if (!profile || profile.authMode === "anonymous") return;
+  credentialRequest++;
+  credentialBusy.value = true;
+  credentialError.value = "";
+  try {
+    await Service.deleteCredential(profile.name, profile.baseURL, profile.authMode, profile.username);
+    updateRememberedProfile(profile, false);
+    if (profileName.value === profile.name) {
+      rememberAuth.value = false;
+      authPassword.value = "";
+      authToken.value = "";
+    }
+    ElMessage.success("已清除保存的认证信息");
+  } catch (error) { credentialError.value = String(error); }
+  finally { credentialBusy.value = false; }
+}
+
+async function saveInitialCredential() {
+  if (credentialBusy.value) return;
+  const profile = profiles.value.find(item => item.name === instanceName.value);
+  if (!profile || profile.authMode !== "token" || instanceConnection.value[3] !== initialSecret.value) return;
+  credentialBusy.value = true;
+  try {
+    await Service.saveCredential(profile.name, profile.baseURL, profile.authMode, profile.username, initialSecret.value);
+    updateRememberedProfile(profile, true);
+    rememberAuth.value = true;
+    ElMessage.success("已保存认证信息，下次启动将自动连接");
+  } catch (error) { ElMessage.error(String(error)); }
+  finally { credentialBusy.value = false; }
 }
 
 const visibleDatabases = computed(() => databases.value.filter((database) =>
@@ -185,6 +250,7 @@ async function refreshData() {
     databases.value = (databaseList || []) as DatabaseRow[];
     stats.value = (instanceStats || {}) as Record<string, unknown>;
     lastUpdated.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    return connected.value;
   } catch (error) {
     if (sequence !== refreshSequence) return;
     connected.value = false;
@@ -195,12 +261,21 @@ async function refreshData() {
     databases.value = [];
     stats.value = {};
     errorMessage.value = error instanceof Error ? error.message : "连接失败，请检查服务地址";
+    if (/HTTP 401\b/.test(errorMessage.value)) {
+      errorMessage.value = "认证失败，凭据可能已过期或被撤销，请重新输入密码或 Token。";
+      connectionDialog.value = true;
+    }
+    return false;
   } finally {
     if (sequence === refreshSequence) busy.value = false;
   }
 }
 
-function saveConnection() {
+async function saveConnection() {
+  if (credentialBusy.value || busy.value) return;
+  credentialError.value = "";
+  credentialRequest++;
+  const epoch = connectionEpoch + 1;
   connectionEpoch++;
   initializingAuth.value = false;
   initializeError.value = "";
@@ -219,7 +294,12 @@ function saveConnection() {
     authUsername.value = "";
     authPassword.value = "";
   }
-  const profile = { name: profileName.value.trim() || "未命名实例", baseURL: apiBase.value, username: authUsername.value, authMode: authMode.value };
+  const previousProfile = profiles.value.find(item => item.name === profileName.value.trim());
+  const shouldRemember = rememberAuth.value && authMode.value !== "anonymous";
+  const profile = { name: profileName.value.trim() || "未命名实例", baseURL: apiBase.value, username: authUsername.value, authMode: authMode.value,
+    rememberAuth: previousProfile?.rememberAuth === true && previousProfile.baseURL === apiBase.value &&
+      previousProfile.authMode === authMode.value && previousProfile.username === authUsername.value };
+  const secret = authMode.value === "basic" ? authPassword.value : authToken.value;
   profiles.value = [...profiles.value.filter((item) => item.name !== profile.name), profile];
   localStorage.setItem("etsdb-connection-profiles", JSON.stringify(profiles.value));
   localStorage.setItem("etsdb-active-profile", profile.name);
@@ -234,9 +314,24 @@ function saveConnection() {
   databases.value = [];
   stats.value = {};
   instanceName.value = profile.name;
+  profileName.value = profile.name;
   instanceConnection.value = [apiBase.value, authUsername.value, authPassword.value, authToken.value];
   connectionDialog.value = false;
-  refreshData();
+  const success = await refreshData();
+  if (!success || epoch !== connectionEpoch) return;
+  credentialBusy.value = true;
+  try {
+    if (shouldRemember) {
+      await Service.saveCredential(profile.name, profile.baseURL, profile.authMode, profile.username, secret);
+      updateRememberedProfile(profile, true);
+    }
+    if (previousProfile?.rememberAuth && (!shouldRemember || previousProfile.baseURL !== profile.baseURL ||
+        previousProfile.authMode !== profile.authMode || previousProfile.username !== profile.username)) {
+      await Service.deleteCredential(previousProfile.name, previousProfile.baseURL, previousProfile.authMode, previousProfile.username);
+    }
+    if (!shouldRemember) updateRememberedProfile(profile, false);
+  } catch (error) { ElMessage.error(`连接成功，但认证信息保存失败。${String(error)}`); }
+  finally { credentialBusy.value = false; }
 }
 
 async function initializeAuth(name: string) {
@@ -299,7 +394,24 @@ watch([() => route.name, canManageUsers, accessLoaded], () => {
     router.replace({ name: "settings" });
   }
 });
-onMounted(refreshData);
+onMounted(async () => {
+  const epoch = connectionEpoch;
+  const profile = profiles.value.find(item => item.name === profileName.value);
+  if (profile) {
+    apiBase.value = profile.baseURL;
+    authUsername.value = profile.username;
+    await restoreCredential(profile);
+    if (profileName.value !== profile.name || apiBase.value !== profile.baseURL || authMode.value !== profile.authMode ||
+        authUsername.value !== profile.username) return;
+  }
+  if (epoch !== connectionEpoch) return;
+  instanceConnection.value = [apiBase.value, authUsername.value, authPassword.value, authToken.value];
+  if (authMode.value !== "anonymous" && !authPassword.value && !authToken.value) {
+    connectionDialog.value = true;
+    return;
+  }
+  await refreshData();
+});
 </script>
 
 <template>
@@ -463,8 +575,9 @@ onMounted(refreshData);
     </el-dialog>
 
     <el-dialog v-model="connectionDialog" title="连接 ETSDB 实例" width="460px" class="connection-dialog">
-      <p class="dialog-description">保存多个实例地址。密码和 Token 仅用于本次会话，不会写入配置文件。</p>
-      <el-form label-position="top">
+      <p class="dialog-description">保存多个实例地址，可选择将密码或 Token 保存到系统凭据管理器。</p>
+      <el-alert v-if="credentialError" :title="credentialError" type="warning" :closable="false" />
+      <el-form label-position="top" :disabled="credentialBusy || busy">
         <el-form-item label="已保存的实例" v-if="profiles.length"><el-select v-model="profileName" filterable allow-create default-first-option placeholder="选择或输入配置名称" @change="applyProfile"><el-option v-for="profile in profiles" :key="profile.name" :label="profile.name" :value="profile.name" /></el-select></el-form-item>
         <el-form-item v-else label="配置名称"><el-input v-model="profileName" placeholder="例如 本地开发实例" /></el-form-item>
         <el-form-item v-if="profiles.length" label="配置名称"><el-input v-model="profileName" placeholder="为当前连接命名" /></el-form-item>
@@ -480,16 +593,20 @@ onMounted(refreshData);
         </el-form-item>
         <template v-if="authMode === 'basic'"><div class="form-grid"><el-form-item label="用户名"><el-input v-model="authUsername" placeholder="用户名" /></el-form-item><el-form-item label="密码"><el-input v-model="authPassword" type="password" show-password placeholder="密码" /></el-form-item></div></template>
         <el-form-item v-else-if="authMode === 'token'" label="Bearer Token"><el-input v-model="authToken" type="password" show-password placeholder="输入访问 Token" /></el-form-item>
-        <p v-if="authMode !== 'anonymous'" class="credential-note">密码和 Token 不会保存。切换已保存的实例后，请重新填写凭据。</p>
+        <div v-if="authMode !== 'anonymous'" class="credential-actions">
+          <el-checkbox v-model="rememberAuth" :disabled="credentialBusy">记住认证信息</el-checkbox>
+          <el-button v-if="profiles.find(item => item.name === profileName)?.rememberAuth" text type="primary" :loading="credentialBusy" @click="clearSavedCredential">清除已保存凭据</el-button>
+          <p class="credential-note">连接成功后保存到当前系统用户的凭据管理器，下次启动自动连接。</p>
+        </div>
       </el-form>
-      <template #footer><el-button @click="connectionDialog = false">取消</el-button><el-button type="primary" class="primary-button" :loading="busy" @click="saveConnection">连接实例</el-button></template>
+      <template #footer><el-button @click="connectionDialog = false">取消</el-button><el-button type="primary" class="primary-button" :loading="busy || credentialBusy" @click="saveConnection">连接实例</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="initialSecretDialog" title="保存管理员 Token" width="650px" :close-on-click-modal="false" @closed="initialSecret = ''">
       <p>管理员“{{ initialAdminName }}”已创建，当前会话已自动使用此 Token 连接。</p>
-      <p>完整 Token 只显示这一次，请复制保存，重新打开 Studio 时需要使用。</p>
+      <p>请复制保存 Token，也可保存到本机供下次自动连接使用。</p>
       <el-input :model-value="initialSecret" readonly type="textarea" :rows="3" />
-      <template #footer><el-button @click="initialSecretDialog = false">关闭</el-button><el-button type="primary" @click="copyInitialSecret">复制 Token</el-button></template>
+      <template #footer><el-button @click="initialSecretDialog = false">关闭</el-button><el-button :loading="credentialBusy" @click="saveInitialCredential">保存到本机并自动连接</el-button><el-button type="primary" @click="copyInitialSecret">复制 Token</el-button></template>
     </el-dialog>
 
     <CreateDatabaseDialog v-model="createDatabaseDialog" :connection="instanceConnection" @created="refreshData" />

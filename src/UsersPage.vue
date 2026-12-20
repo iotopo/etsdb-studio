@@ -24,9 +24,19 @@ const grants = ref<UserGrant[]>([{ role: "reader", database: "" }]);
 const tokens = ref<IdentityToken[]>([]);
 const tokenName = ref("");
 const tokenExpiry = ref("");
-const roles = ["admin", "db_admin", "reader", "writer", "operator"];
+const roles = [
+  { value: "admin", label: "系统管理员", description: "管理整个实例和所有数据库" },
+  { value: "db_admin", label: "数据库管理员", description: "管理指定数据库，包含配置、数据、备份和维护" },
+  { value: "reader", label: "数据查看者", description: "查看库表信息并查询、计数数据" },
+  { value: "writer", label: "数据写入者", description: "查看库信息并写入单条或批量数据" },
+  { value: "operator", label: "运维人员", description: "查看统计，执行备份和压缩" },
+];
 const { can, error: permissionError } = usePermissions(() => props.connection, () => props.connected);
 const databaseNames = computed(() => props.databases.filter(d => !d.system).map(d => d.name));
+const roleLabels = new Map(roles.map(role => [role.value, role.label]));
+function roleLabel(value: string) {
+  return roleLabels.get(value) || value;
+}
 let epoch = 0;
 let loadRequest = 0;
 let tokenRequest = 0;
@@ -195,20 +205,20 @@ onBeforeUnmount(() => { epoch++; loadRequest++; tokenRequest++; });
       <el-table :data="users" empty-text="暂无用户">
         <el-table-column label="用户" min-width="190"><template #default="{ row }"><strong>{{ row.name }}</strong><div class="identity-muted">{{ row.description || row.id }}</div></template></el-table-column>
         <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag :type="row.disabled ? 'info' : 'success'">{{ row.disabled ? '已禁用' : '启用' }}</el-tag></template></el-table-column>
-        <el-table-column label="角色授权" min-width="230"><template #default="{ row }"><el-tag v-for="(grant, index) in row.grants" :key="index" class="identity-grant">{{ grant.role }}{{ grant.database ? ' · ' + grant.database : '' }}</el-tag></template></el-table-column>
+        <el-table-column label="角色授权" min-width="230"><template #default="{ row }"><el-tag v-for="(grant, index) in row.grants" :key="index" class="identity-grant">{{ roleLabel(grant.role) }}{{ grant.database ? ' · ' + grant.database : '' }}</el-tag></template></el-table-column>
         <el-table-column label="操作" width="250"><template #default="{ row }"><el-button v-if="can('auth.users.manage')" link type="primary" :disabled="saving" @click="openUser(row)">编辑</el-button><el-button v-if="can('auth.users.manage')" link type="primary" :disabled="saving" @click="openGrants(row)">授权</el-button><el-button v-if="can('auth.tokens.manage')" link type="primary" :disabled="saving" @click="openTokens(row)">Token</el-button><el-button v-if="can('auth.users.manage')" link type="danger" :disabled="saving" @click="deleteUser(row)">删除</el-button></template></el-table-column>
       </el-table>
     </section>
     <el-dialog v-model="userDialog" :title="selected ? '编辑用户' : '新增用户'" width="560px" :close-on-click-modal="false">
       <el-alert v-if="failure" :title="failure" type="warning" :closable="false" />
       <el-form label-position="top"><el-form-item label="用户名"><el-input v-model="form.name" maxlength="128" /></el-form-item><el-form-item label="说明"><el-input v-model="form.description" maxlength="2048" /></el-form-item><el-form-item v-if="selected" label="禁用用户"><el-switch v-model="form.disabled" /></el-form-item></el-form>
-      <template v-if="!selected"><p>初始角色</p><div class="identity-grant-editor"><el-select v-model="grants[0]!.role"><el-option v-for="role in roles" :key="role" :label="role" :value="role" /></el-select><el-select v-if="grants[0]!.role !== 'admin'" v-model="grants[0]!.database" filterable allow-create default-first-option placeholder="数据库名称"><el-option v-for="name in databaseNames" :key="name" :label="name" :value="name" /></el-select></div><p class="identity-muted">创建后可添加多个角色，并在 Token 管理中生成访问凭据。</p></template>
+      <template v-if="!selected"><p>初始角色</p><div class="identity-grant-editor"><el-select v-model="grants[0]!.role"><el-option v-for="role in roles" :key="role.value" :label="role.label" :value="role.value"><div class="identity-role-option"><strong>{{ role.label }}</strong><span>{{ role.description }}</span></div></el-option></el-select><el-select v-if="grants[0]!.role !== 'admin'" v-model="grants[0]!.database" filterable allow-create default-first-option placeholder="数据库名称"><el-option v-for="name in databaseNames" :key="name" :label="name" :value="name" /></el-select></div><p class="identity-muted">创建后可添加多个角色，并在 Token 管理中生成访问凭据。</p></template>
       <template #footer><el-button @click="userDialog = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveUser">保存</el-button></template>
     </el-dialog>
     <el-dialog v-model="grantsDialog" :title="'角色授权 · ' + (selected?.name || '')" width="650px" :close-on-click-modal="false">
       <el-alert v-if="failure" :title="failure" type="warning" :closable="false" />
-      <div v-for="(grant, index) in grants" :key="index" class="identity-grant-editor"><el-select v-model="grant.role"><el-option v-for="role in roles" :key="role" :label="role" :value="role" /></el-select><el-select v-if="grant.role !== 'admin'" v-model="grant.database" filterable allow-create default-first-option placeholder="数据库名称"><el-option v-for="name in databaseNames" :key="name" :label="name" :value="name" /></el-select><el-button :disabled="grants.length === 1" @click="grants.splice(index, 1)">移除</el-button></div>
-      <el-button @click="grants.push({ role: 'reader', database: '' })">添加授权</el-button><p class="identity-muted">多个授权取并集；admin 管理整个实例，其他角色仅作用于指定库。</p>
+      <div v-for="(grant, index) in grants" :key="index" class="identity-grant-editor"><el-select v-model="grant.role"><el-option v-for="role in roles" :key="role.value" :label="role.label" :value="role.value"><div class="identity-role-option"><strong>{{ role.label }}</strong><span>{{ role.description }}</span></div></el-option></el-select><el-select v-if="grant.role !== 'admin'" v-model="grant.database" filterable allow-create default-first-option placeholder="数据库名称"><el-option v-for="name in databaseNames" :key="name" :label="name" :value="name" /></el-select><el-button :disabled="grants.length === 1" @click="grants.splice(index, 1)">移除</el-button></div>
+      <el-button @click="grants.push({ role: 'reader', database: '' })">添加授权</el-button><p class="identity-muted">多个授权取并集。系统管理员管理整个实例，其他角色需指定数据库。</p>
       <template #footer><el-button @click="grantsDialog = false">取消</el-button><el-button type="primary" :loading="saving" @click="saveGrants">保存授权</el-button></template>
     </el-dialog>
     <el-dialog v-model="tokensDialog" :title="'访问 Token · ' + (selected?.name || '')" width="780px" :close-on-click-modal="false">
@@ -225,4 +235,6 @@ onBeforeUnmount(() => { epoch++; loadRequest++; tokenRequest++; });
 .identity-grant { margin: 3px 6px 3px 0; }
 .identity-grant-editor { display: flex; gap: 10px; margin-bottom: 12px; }
 .identity-grant-editor .el-select { flex: 1; min-width: 0; }
+.identity-role-option { display: flex; flex-direction: column; gap: 3px; padding: 4px 0; white-space: normal; }
+.identity-role-option span { color: #7b8796; font-size: 12px; line-height: 1.45; }
 </style>
