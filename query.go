@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	etsdb "git.iotopo.com/iotopo/etsdb-client-go.git"
+	etsdb "github.com/iotopo/etsdb-clients/go"
 )
 
 type TablePage struct {

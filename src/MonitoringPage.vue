@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Service, type MonitoringConfig, type QuerySeries } from "./mygo";
-import { monitoringError, type Connection } from "./feature-api";
+import { bytesText, monitoringError, type Connection } from "./feature-api";
 
 const props = defineProps<{ connection: Connection; connected: boolean }>();
 defineEmits<{ connect: [] }>();
@@ -43,14 +43,6 @@ const points = computed(() => samples.value.map(({ time, bytes }) => ({
 })));
 const chartPath = computed(() => points.value.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
 const lastPoint = computed(() => points.value.at(-1));
-
-function bytesText(bytes: number | undefined) {
-  if (bytes === undefined) return "—";
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${bytes} B`;
-}
 
 function parseSamples(series: QuerySeries[]) {
   return series.flatMap((item) => {

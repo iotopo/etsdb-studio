@@ -3,8 +3,8 @@ module etsdb-studio
 go 1.27.3
 
 require (
-	git.iotopo.com/iotopo/etsdb-client-go.git v0.0.0-20261219162418-f9b57f757bf4
 	github.com/egoist/mygo v1.0.0-beta.14
+	github.com/iotopo/etsdb-clients/go v0.0.0-20261220034242-27272a28a96f
 )
 
 require (

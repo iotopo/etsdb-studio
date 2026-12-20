@@ -13,5 +13,21 @@ export const navRoutes = [
 
 export const router = createRouter({
   history: createWebHashHistory(),
-  routes: navRoutes.map((item) => ({ path: item.path, name: item.name, component: defineComponent({ render: () => h("div") }) })),
+  routes: [
+    ...navRoutes.map((item) => ({
+      path: item.path,
+      name: item.name,
+      component: defineComponent({ render: () => h("div") }),
+    })),
+    {
+      path: "/databases/:database",
+      name: "database-detail",
+      component: defineComponent({ render: () => h("div") }),
+    },
+    {
+      path: "/databases/:database/tables/:table",
+      name: "table-detail",
+      component: defineComponent({ render: () => h("div") }),
+    },
+  ],
 });

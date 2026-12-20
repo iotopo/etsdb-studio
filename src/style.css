@@ -395,3 +395,63 @@ h1 { font-size: 25px; line-height: 1.2; letter-spacing: -.65px; margin: 0; color
 .monitoring-page .chart-times { flex-shrink: 0; line-height: 20px; }
 .monitoring-page .operations-panel > .database-table { flex: 1; min-height: 0; }
 .monitoring-page .feature-empty { padding: 8px 10px; overflow: auto; }
+
+.management-page.page-content { display: flex; flex-direction: column; gap: 12px; overflow: hidden; min-height: 0; }
+.management-page > .page-heading { flex-shrink: 0; margin-bottom: 0; }
+.management-page > .el-alert { flex-shrink: 0; }
+.management-list { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 14px 16px; }
+.management-list > .el-table { flex: 1; min-height: 0; }
+.management-list > .el-alert { margin-bottom: 8px; flex-shrink: 0; }
+.management-search { width: 220px; }
+.management-list .result-heading > h2 { flex-shrink: 0; }
+.management-list .result-heading > .management-search { flex: 0 1 280px; width: 280px; margin-left: auto; }
+.management-actions, .management-toolbar, .management-file { display: flex; align-items: center; gap: 10px; }
+.management-actions .el-button + .el-button, .management-toolbar .el-button + .el-button { margin-left: 0; }
+.management-toolbar { flex-shrink: 0; padding: 14px 16px; }
+.management-toolbar > .el-select { width: 220px; }
+.management-toolbar > label { flex-shrink: 0; color: #68778a; }
+.management-muted { display: block; margin: 6px 0 0; font-size: 12px; color: #68778a; line-height: 1.6; }
+.retention-controls { width: 100%; gap: 8px; }
+.retention-controls > .el-select:first-child { width: 190px; }
+.retention-controls > .el-input-number { width: 130px; }
+.retention-controls > .el-select:not(:first-child) { width: 85px; }
+.system-tag { margin-left: 8px; }
+.database-detail-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.database-detail-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.database-detail-title .management-muted { margin: 0; flex-shrink: 0; }
+.database-details { display: grid; grid-template-columns: 1fr 1.5fr 1fr 1fr 1.3fr; gap: 16px; padding: 16px; flex-shrink: 0; }
+.database-details > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.database-details span { color: #68778a; font-size: 13px; }
+.database-details strong { font-weight: 500; overflow-wrap: anywhere; }
+.database-storage-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.database-storage-value.is-pending, .storage-observed { color: #8793a3; }
+.storage-observed { font-size: 12px; }
+.storage-tooltip { max-width: 340px; line-height: 1.6; }
+.database-back-button.el-button { --app-region: no-drag; width: 28px; height: 28px; padding: 0; margin: 0; flex-shrink: 0; }
+.breadcrumbs { min-width: 0; white-space: nowrap; }
+.breadcrumbs a { --app-region: no-drag; color: #68778a; text-decoration: none; overflow: hidden; text-overflow: ellipsis; }
+.breadcrumbs a:hover { color: var(--brand); }
+.breadcrumbs strong { overflow: hidden; text-overflow: ellipsis; }
+.breadcrumbs .crumb-chevron { flex-shrink: 0; }
+.management-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 10px; flex-shrink: 0; }
+.management-pagination > span { margin-right: auto; font-size: 13px; color: #68778a; }
+.settings-panel { padding: 20px; max-width: 760px; overflow: auto; }
+.settings-panel > h2 { font-size: 15px; margin: 0 0 20px; }
+.management-file { width: 100%; }
+.management-dialog-form { margin-top: 16px; }
+.management-dialog-form .el-date-editor.el-input { width: 100%; }
+.operation-history .el-table small { display: block; font-size: 12px; color: #68778a; }
+.operation-history .el-progress { margin: 4px 0; }
+.backup-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.backup-tabs > .el-tabs__header { flex-shrink: 0; margin: 0 0 10px; }
+.backup-tabs > .el-tabs__content { flex: 1; min-height: 0; }
+.backup-tabs .el-tab-pane { height: 100%; min-height: 0; }
+.backup-tabs .management-list { height: 100%; box-sizing: border-box; }
+.server-backups .result-heading p { margin: 0; }
+.server-backups .el-table small { display: block; margin-top: 4px; color: #68778a; font-size: 12px; }
+.server-backups .backup-base { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restore-file-help { width: 100%; }
+.restore-files { width: 100%; max-height: 160px; overflow: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.restore-files li { display: flex; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.restore-files li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restore-files .el-button { padding: 4px 6px; margin: 0; }

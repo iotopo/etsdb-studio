@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
-  Aim, Coin, Connection, DataAnalysis, Expand,
+  Aim, ArrowLeft, Coin, Connection, DataAnalysis, Expand,
   FolderOpened, HelpFilled, Histogram, Monitor, Operation, Plus, Refresh,
   Search, Setting, Timer, Tools, TrendCharts,
 } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { Service } from "./mygo";
+import { Service, type Database } from "./mygo";
 import appIcon from "../resources/icon.png";
 import { appInfo } from "./app-info";
 import { useRoute, useRouter } from "vue-router";
@@ -14,18 +14,13 @@ import { navRoutes } from "./router";
 import QueryWorkbench from "./QueryWorkbench.vue";
 import MonitoringPage from "./MonitoringPage.vue";
 import CreateDatabaseDialog from "./CreateDatabaseDialog.vue";
+import DatabasesPage from "./DatabasesPage.vue";
+import SettingsPage from "./SettingsPage.vue";
+import MaintenancePage from "./MaintenancePage.vue";
+import BackupsPage from "./BackupsPage.vue";
 import type { Connection as InstanceConnection } from "./feature-api";
 
-type DatabaseRow = {
-  id: number;
-  name: string;
-  precision: string;
-  timezone: string;
-  retention: string;
-  compression_window: string;
-  state: string;
-  system: boolean;
-};
+type DatabaseRow = Database;
 type ConnectionProfile = { name: string; baseURL: string; username: string; authMode: "anonymous" | "basic" | "token" };
 
 function loadProfiles(): ConnectionProfile[] {
@@ -70,7 +65,12 @@ const searchText = ref("");
 let refreshSequence = 0;
 const route = useRoute();
 const router = useRouter();
-const activeRouteName = computed(() => String(route.name || "overview"));
+const activeRouteName = computed(() => {
+  if (route.name === "database-detail" || route.name === "table-detail") return "databases";
+  return String(route.name || "overview");
+});
+const detailDatabase = computed(() => String(route.params.database ?? ""));
+const detailTable = computed(() => String(route.params.table ?? ""));
 const activeNav = computed(() => navRoutes.find((item) => item.name === activeRouteName.value)?.label || "实例概览");
 const isOverview = computed(() => activeRouteName.value === "overview");
 
@@ -244,7 +244,16 @@ onMounted(refreshData);
             </svg>
             </el-icon>
           </el-button>
-          <div class="breadcrumbs"><span>工作区</span><el-icon><span class="crumb-chevron">/</span></el-icon><strong>{{ activeNav }}</strong></div>
+          <el-button v-if="detailDatabase" class="database-back-button" text :icon="ArrowLeft" :aria-label="detailTable ? '返回数据表列表' : '返回数据库列表'" :title="detailTable ? '返回数据表列表' : '返回数据库列表'" @click="router.push(detailTable ? { name: 'database-detail', params: { database: detailDatabase } } : { name: 'databases' })" />
+          <nav class="breadcrumbs" aria-label="面包屑">
+            <span>工作区</span><span class="crumb-chevron">/</span>
+            <template v-if="detailDatabase">
+              <router-link :to="{ name: 'databases' }">数据库</router-link><span class="crumb-chevron">/</span>
+              <template v-if="detailTable"><router-link :to="{ name: 'database-detail', params: { database: detailDatabase } }">{{ detailDatabase }}</router-link><span class="crumb-chevron">/</span><strong :title="detailTable">{{ detailTable }}</strong></template>
+              <strong v-else :title="detailDatabase">{{ detailDatabase }}</strong>
+            </template>
+            <strong v-else>{{ activeNav }}</strong>
+          </nav>
         </div>
       </header>
 
@@ -322,17 +331,11 @@ onMounted(refreshData);
 
       <QueryWorkbench v-else-if="activeRouteName === 'query'" :connection="instanceConnection" :databases="databases" :connected="connected" @connect="connectionDialog = true" />
       <MonitoringPage v-else-if="activeRouteName === 'monitoring'" :connection="instanceConnection" :connected="connected" @connect="connectionDialog = true" />
-      <section v-else class="page-content routed-page" :class="{ 'databases-page': activeRouteName === 'databases' }">
-        <div class="page-heading"><div><div class="eyebrow"><span class="eyebrow-dot"></span> ETSDB WORKSPACE</div><h1>{{ activeNav }}</h1><p>{{ activeRouteName === "databases" ? "管理实例中的逻辑数据库。" : "此功能页面已接入导航，功能正在构建中。" }}</p></div><el-button v-if="activeRouteName === 'databases'" type="primary" :icon="Plus" class="primary-button" @click="createDatabase">新建数据库</el-button></div>
-        <section v-if="activeRouteName === 'databases'" class="panel databases-panel full-databases-panel">
-          <div class="panel-heading db-heading"><div><h2>数据库列表</h2><p>实例包含 {{ databases.length }} 个数据库，其中 {{ databaseCount }} 个用户数据库</p></div><el-input v-model="searchText" class="db-search" placeholder="搜索数据库" :prefix-icon="Search" clearable /></div>
-          <el-table :data="visibleDatabases" height="100%" class="database-table" v-loading="busy" empty-text="连接实例后显示数据库列表">
-            <el-table-column label="数据库名称" min-width="220"><template #default="scope"><div class="db-name-cell"><span class="db-table-icon"><el-icon><Coin /></el-icon></span><div><strong>{{ scope.row.name }}</strong><small>{{ scope.row.system ? "系统数据库" : `ID ${scope.row.id}` }}</small></div></div></template></el-table-column>
-            <el-table-column prop="precision" label="精度" width="110" /><el-table-column prop="timezone" label="时区" min-width="140" /><el-table-column prop="retention" label="保留策略" min-width="145" /><el-table-column prop="compression_window" label="压缩窗口" min-width="145" /><el-table-column prop="state" label="状态" width="130" />
-          </el-table>
-        </section>
-        <section v-else class="panel feature-placeholder"><div class="empty-chart-icon"><el-icon><Operation /></el-icon></div><strong>{{ activeNav }}功能正在接入</strong><span>当前可使用实例概览和数据库管理。</span><el-button text type="primary" @click="navigateTo('overview')">返回实例概览</el-button></section>
-      </section>
+      <DatabasesPage v-else-if="activeRouteName === 'databases'" :connection="instanceConnection" :connected="connected" :databases="databases" :busy="busy" @create="createDatabase" @refresh="refreshData" />
+      <SettingsPage v-else-if="activeRouteName === 'settings'" :connection="instanceConnection" :connected="connected" />
+      <MaintenancePage v-else-if="activeRouteName === 'maintenance'" :connection="instanceConnection" :connected="connected" :databases="databases" />
+      <BackupsPage v-else-if="activeRouteName === 'backups'" :connection="instanceConnection" :connected="connected" :databases="databases" @refresh="refreshData" />
+
     </main>
 
     <el-dialog v-model="aboutDialog" title="关于 ETSDB Studio" width="400px" class="about-dialog">

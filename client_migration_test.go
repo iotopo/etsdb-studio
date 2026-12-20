@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	etsdb "git.iotopo.com/iotopo/etsdb-client-go.git"
+	etsdb "github.com/iotopo/etsdb-clients/go"
 )
 
 func TestClientMigrationStatsAndMonitoring(t *testing.T) {

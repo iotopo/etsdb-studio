@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	etsdb "git.iotopo.com/iotopo/etsdb-client-go.git"
 	"github.com/egoist/mygo"
+	etsdb "github.com/iotopo/etsdb-clients/go"
 )
 
 const apiPrefix = "/etsdb/api/v1"
@@ -119,29 +119,41 @@ func statsView(value any) (map[string]any, error) {
 
 func callClient[T any](baseURL, username, password, token string, call func(*etsdb.Client) (T, error)) (T, error) {
 	var zero T
-	baseURL = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), apiPrefix)
-	if baseURL == "" {
-		return zero, fmt.Errorf("请先填写 ETSDB 服务地址")
-	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return zero, fmt.Errorf("服务地址须以 http:// 或 https:// 开头")
-	}
-	client, err := etsdb.NewClient(etsdb.Config{
-		BaseURL: baseURL, Username: username, Password: password, BearerToken: token, HTTPClient: httpClient,
-	})
+	client, err := studioClient(baseURL, username, password, token, httpClient)
 	if err != nil {
-		return zero, fmt.Errorf("ETSDB 连接配置无效：%w", err)
+		return zero, err
 	}
 	result, err := call(client)
 	if err != nil {
-		var apiError *etsdb.APIError
-		if errors.As(err, &apiError) {
-			return zero, fmt.Errorf("ETSDB API 请求失败（HTTP %d）：%w", apiError.StatusCode, err)
-		}
-		return zero, fmt.Errorf("ETSDB 请求失败：%w", err)
+		return zero, clientError(err)
 	}
 	return result, nil
+}
+
+func studioClient(baseURL, username, password, token string, transport *http.Client) (*etsdb.Client, error) {
+	baseURL = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(baseURL), "/"), apiPrefix)
+	if baseURL == "" {
+		return nil, fmt.Errorf("请先填写 ETSDB 服务地址")
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return nil, fmt.Errorf("服务地址须以 http:// 或 https:// 开头")
+	}
+	client, err := etsdb.NewClient(etsdb.Config{
+		BaseURL: baseURL, Username: username, Password: password, BearerToken: token, HTTPClient: transport,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ETSDB 连接配置无效：%w", err)
+	}
+	return client, nil
+}
+
+func clientError(err error) error {
+	var apiError *etsdb.APIError
+	if errors.As(err, &apiError) {
+		return fmt.Errorf("ETSDB API 请求失败（HTTP %d）：%w", apiError.StatusCode, err)
+	}
+	return fmt.Errorf("ETSDB 请求失败：%w", err)
 }
 
 func main() {
