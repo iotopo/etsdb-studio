@@ -91,6 +91,8 @@ Windows amd64 构建产物位于 `build/windows-amd64/`，包含应用程序 `ET
 
 安装程序支持英文、简体中文和繁体中文，根据 Windows 显示语言自动选择。应用版本在 `src/app-info.ts` 中维护。
 
+版本发布流程见[发布指南](docs/releasing.md)。
+
 ## 项目结构
 
 ```text

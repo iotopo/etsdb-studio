@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    name: Build and release Windows amd64
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Validate release version
+        id: version
+        shell: bash
+        run: |
+          node --experimental-strip-types --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { appInfo } from './src/app-info.ts';
+
+          const tag = process.env.RELEASE_TAG;
+          const versionPattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
+          if (!versionPattern.test(tag)) {
+            throw new Error(`Invalid release tag: ${tag}. Use v1.2.3 or v1.2.3-beta.1.`);
+          }
+          if (tag !== `v${appInfo.version}`) {
+            throw new Error(`Tag ${tag} does not match app version ${appInfo.version}. Update src/app-info.ts first.`);
+          }
+          const date = new Date(`${appInfo.releaseDate}T00:00:00Z`);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(appInfo.releaseDate) ||
+              !Number.isFinite(date.getTime()) ||
+              date.toISOString().slice(0, 10) !== appInfo.releaseDate) {
+            throw new Error('appInfo.releaseDate must be a valid YYYY-MM-DD date.');
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${appInfo.version}\nprerelease=${appInfo.version.includes('-')}\n`);
+          NODE
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Download Go dependencies
+        run: go mod download
+
+      - name: Test Go code
+        run: go test ./...
+
+      - name: Check Go code
+        run: go vet ./...
+
+      # The build script also runs vue-tsc before building the frontend.
+      - name: Build Windows application and installer
+        run: npm run build -- -platform windows/amd64
+
+      - name: Prepare release files
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $buildDir = Join-Path $PWD 'build/windows-amd64'
+          $releaseDir = Join-Path $PWD 'build/release'
+          $installerName = "etsdb-studio-setup-$env:RELEASE_VERSION-amd64.exe"
+          $installerPath = Join-Path $buildDir $installerName
+          $appPath = Join-Path $buildDir 'ETSDB Studio.exe'
+          $iconPath = Join-Path $buildDir 'icon.png'
+          foreach ($path in @($installerPath, $appPath, $iconPath)) {
+            if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+              throw "Missing or empty build output: $path"
+            }
+          }
+          New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+          Copy-Item -LiteralPath $installerPath -Destination (Join-Path $releaseDir $installerName)
+          $archiveName = "etsdb-studio-$env:RELEASE_VERSION-windows-amd64.zip"
+          Compress-Archive -LiteralPath @($appPath, $iconPath) -DestinationPath (Join-Path $releaseDir $archiveName) -Force
+          $checksums = foreach ($name in @($installerName, $archiveName)) {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $releaseDir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          Set-Content -LiteralPath (Join-Path $releaseDir 'SHA256SUMS.txt') -Value $checksums -Encoding utf8NoBOM
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          IS_PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $releaseJson = gh release view $env:RELEASE_TAG --json isDraft
+          if ($LASTEXITCODE -eq 0) {
+            $release = $releaseJson | ConvertFrom-Json
+            if (!$release.isDraft) {
+              throw "Release $env:RELEASE_TAG is already published. Publish a new version instead."
+            }
+          } else {
+            gh release create $env:RELEASE_TAG --draft --verify-tag --title "ETSDB Studio $env:RELEASE_TAG" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to create draft release.' }
+          }
+          $assets = @(Get-ChildItem -LiteralPath 'build/release' -File | ForEach-Object { $_.FullName })
+          gh release upload $env:RELEASE_TAG @assets --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to upload release files.' }
+          $prerelease = $env:IS_PRERELEASE.ToLowerInvariant()
+          gh release edit $env:RELEASE_TAG --draft=false "--prerelease=$prerelease"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to publish release.' }
