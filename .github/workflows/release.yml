@@ -35,12 +35,12 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Validate release version
+      - name: Prepare release version from tag
         id: version
         shell: bash
         run: |
           node --experimental-strip-types --input-type=module <<'NODE'
-          import { appendFileSync } from 'node:fs';
+          import { appendFileSync, writeFileSync } from 'node:fs';
           import { appInfo } from './src/app-info.ts';
 
           const tag = process.env.RELEASE_TAG;
@@ -48,16 +48,12 @@ jobs:
           if (!versionPattern.test(tag)) {
             throw new Error(`Invalid release tag: ${tag}. Use v1.2.3 or v1.2.3-beta.1.`);
           }
-          if (tag !== `v${appInfo.version}`) {
-            throw new Error(`Tag ${tag} does not match app version ${appInfo.version}. Update src/app-info.ts first.`);
-          }
-          const date = new Date(`${appInfo.releaseDate}T00:00:00Z`);
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(appInfo.releaseDate) ||
-              !Number.isFinite(date.getTime()) ||
-              date.toISOString().slice(0, 10) !== appInfo.releaseDate) {
-            throw new Error('appInfo.releaseDate must be a valid YYYY-MM-DD date.');
-          }
-          appendFileSync(process.env.GITHUB_OUTPUT, `version=${appInfo.version}\nprerelease=${appInfo.version.includes('-')}\n`);
+          const version = tag.slice(1);
+          const releaseDate = new Date().toISOString().slice(0, 10);
+          const releaseInfo = { ...appInfo, version, releaseDate };
+          writeFileSync('src/app-info.ts', `export const appInfo = ${JSON.stringify(releaseInfo, null, 2)} as const;\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nprerelease=${version.includes('-')}\n`);
+          console.log(`Building ETSDB Studio ${version}, release date ${releaseDate} (UTC).`);
           NODE
 
       - name: Set up Go
