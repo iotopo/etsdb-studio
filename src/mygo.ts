@@ -4,6 +4,21 @@ import { bind } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AuthenticationCapability {
+  provider: string;
+  required?: boolean;
+}
+
+export interface CreatedIdentityToken {
+  token: IdentityToken;
+  secret: string;
+}
+
+export interface CurrentIdentity {
+  user: IdentityUser;
+  token: IdentityToken;
+}
+
 export interface Database {
   id: number;
   name: string;
@@ -18,6 +33,41 @@ export interface Database {
 
 export interface Health {
   status: string;
+}
+
+export interface IdentityToken {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface IdentityTokenPage {
+  tokens: IdentityToken[];
+}
+
+export interface IdentityUser {
+  id: string;
+  name: string;
+  description: string;
+  disabled: boolean;
+  grants: UserGrant[];
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdentityUserPage {
+  users: IdentityUser[];
+  next: string;
+}
+
+export interface InitializedIdentity {
+  user: IdentityUser;
+  token: IdentityToken;
+  secret: string;
 }
 
 export interface MonitoringConfig {
@@ -87,6 +137,11 @@ export interface ServerBackup {
   expires_at: string;
 }
 
+export interface ServerCapabilities {
+  user_management: UserManagementCapability;
+  authentication: AuthenticationCapability;
+}
+
 export interface TableField {
   name: string;
   type: string;
@@ -97,26 +152,43 @@ export interface TablePage {
   next?: string;
 }
 
+export interface UserGrant {
+  role: string;
+  database?: string;
+}
+
+export interface UserManagementCapability {
+  builtin: boolean;
+}
+
 // ---- Services ----
 
 export const Service = {
   backups: bind<[string, string, string, string, string], ServerBackup[]>("Service.Backups", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   cancelTask: bind<[string, string, string, string, string], void>("Service.CancelTask", (baseURL: string, username: string, password: string, token: string, id: string) => [baseURL, username, password, token, id]),
+  capabilities: bind<[string, string, string, string], ServerCapabilities>("Service.Capabilities", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   createDatabase: bind<[string, string, string, string, string, string, string, string, string], Database>("Service.CreateDatabase", (baseURL: string, username: string, password: string, token: string, name: string, precision: string, timezone: string, retention: string, compressionWindow: string) => [baseURL, username, password, token, name, precision, timezone, retention, compressionWindow]),
+  createUser: bind<[string, string, string, string, string, string, UserGrant[]], IdentityUser>("Service.CreateUser", (baseURL: string, username: string, password: string, token: string, name: string, description: string, grants: UserGrant[]) => [baseURL, username, password, token, name, description, grants]),
+  createUserToken: bind<[string, string, string, string, string, string, string], CreatedIdentityToken>("Service.CreateUserToken", (baseURL: string, username: string, password: string, token: string, id: string, name: string, expires: string) => [baseURL, username, password, token, id, name, expires]),
+  currentIdentity: bind<[string, string, string, string], CurrentIdentity>("Service.CurrentIdentity", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   databaseStats: bind<[string, string, string, string, string], Record<string, unknown>>("Service.DatabaseStats", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   databases: bind<[string, string, string, string], Database[]>("Service.Databases", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  deleteUser: bind<[string, string, string, string, string, number], void>("Service.DeleteUser", (baseURL: string, username: string, password: string, token: string, id: string, version: number) => [baseURL, username, password, token, id, version]),
   downloadBackup: bind<[string, string, string, string, string, string], string>("Service.DownloadBackup", (baseURL: string, username: string, password: string, token: string, database: string, backupID: string) => [baseURL, username, password, token, database, backupID]),
   dropDatabase: bind<[string, string, string, string, string], void>("Service.DropDatabase", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   dropTable: bind<[string, string, string, string, string, string], void>("Service.DropTable", (baseURL: string, username: string, password: string, token: string, database: string, table: string) => [baseURL, username, password, token, database, table]),
   health: bind<[string, string, string, string], Health>("Service.Health", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  initializeAuth: bind<[string, string, string, string, string], InitializedIdentity>("Service.InitializeAuth", (baseURL: string, username: string, password: string, token: string, name: string) => [baseURL, username, password, token, name]),
   monitoring: bind<[string, string, string, string], MonitoringConfig>("Service.Monitoring", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   permissions: bind<[string, string, string, string, string, string], string[]>("Service.Permissions", (baseURL: string, username: string, password: string, token: string, database: string, table: string) => [baseURL, username, password, token, database, table]),
   query: bind<[string, string, string, string, string, QueryRequest], QueryResult>("Service.Query", (baseURL: string, username: string, password: string, token: string, database: string, query: QueryRequest) => [baseURL, username, password, token, database, query]),
+  revokeUserToken: bind<[string, string, string, string, string, string], void>("Service.RevokeUserToken", (baseURL: string, username: string, password: string, token: string, user: string, id: string) => [baseURL, username, password, token, user, id]),
   schema: bind<[string, string, string, string, string, string], TableField[]>("Service.Schema", (baseURL: string, username: string, password: string, token: string, database: string, table: string) => [baseURL, username, password, token, database, table]),
   selectRestoreFile: bind<[], string>("Service.SelectRestoreFile", () => []),
   selectRestoreFiles: bind<[], string[]>("Service.SelectRestoreFiles", () => []),
   setMonitoring: bind<[string, string, string, string, MonitoringConfig], void>("Service.SetMonitoring", (baseURL: string, username: string, password: string, token: string, config: MonitoringConfig) => [baseURL, username, password, token, config]),
   setRetention: bind<[string, string, string, string, string, string], void>("Service.SetRetention", (baseURL: string, username: string, password: string, token: string, database: string, retention: string) => [baseURL, username, password, token, database, retention]),
+  setUserGrants: bind<[string, string, string, string, string, number, UserGrant[]], IdentityUser>("Service.SetUserGrants", (baseURL: string, username: string, password: string, token: string, id: string, version: number, grants: UserGrant[]) => [baseURL, username, password, token, id, version, grants]),
   startBackup: bind<[string, string, string, string, string], string>("Service.StartBackup", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   startCompaction: bind<[string, string, string, string, string], string>("Service.StartCompaction", (baseURL: string, username: string, password: string, token: string, database: string) => [baseURL, username, password, token, database]),
   startRestore: bind<[string, string, string, string, string, string], string>("Service.StartRestore", (baseURL: string, username: string, password: string, token: string, database: string, path: string) => [baseURL, username, password, token, database, path]),
@@ -125,5 +197,9 @@ export const Service = {
   stats: bind<[string, string, string, string], Record<string, unknown>>("Service.Stats", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
   tables: bind<[string, string, string, string, string, string, string], TablePage>("Service.Tables", (baseURL: string, username: string, password: string, token: string, database: string, search: string, cursor: string) => [baseURL, username, password, token, database, search, cursor]),
   tasks: bind<[string, string, string, string], OperationTask[]>("Service.Tasks", (baseURL: string, username: string, password: string, token: string) => [baseURL, username, password, token]),
+  updateUser: bind<[string, string, string, string, string, string, string, boolean, number], IdentityUser>("Service.UpdateUser", (baseURL: string, username: string, password: string, token: string, id: string, name: string, description: string, disabled: boolean, version: number) => [baseURL, username, password, token, id, name, description, disabled, version]),
+  user: bind<[string, string, string, string, string], IdentityUser>("Service.User", (baseURL: string, username: string, password: string, token: string, id: string) => [baseURL, username, password, token, id]),
+  userTokens: bind<[string, string, string, string, string], IdentityTokenPage>("Service.UserTokens", (baseURL: string, username: string, password: string, token: string, id: string) => [baseURL, username, password, token, id]),
+  users: bind<[string, string, string, string, string], IdentityUserPage>("Service.Users", (baseURL: string, username: string, password: string, token: string, after: string) => [baseURL, username, password, token, after]),
   validateTimezone: bind<[string], void>("Service.ValidateTimezone", (name: string) => [name]),
 } as const;

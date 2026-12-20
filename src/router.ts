@@ -9,6 +9,7 @@ export const navRoutes = [
   { path: "/backups", name: "backups", label: "备份与恢复" },
   { path: "/maintenance", name: "maintenance", label: "维护任务" },
   { path: "/settings", name: "settings", label: "服务设置" },
+  { path: "/users", name: "users", label: "用户与凭据" },
 ] as const;
 
 export const router = createRouter({

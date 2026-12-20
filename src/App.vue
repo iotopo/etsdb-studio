@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import {
   Aim, ArrowLeft, Coin, Connection, DataAnalysis, Expand,
   FolderOpened, HelpFilled, Histogram, Monitor, Operation, Plus, Refresh,
   Search, Setting, Timer, Tools, TrendCharts,
 } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { Service, type Database } from "./mygo";
+import { Service, type Database, type InitializedIdentity } from "./mygo";
 import appIcon from "../resources/icon.png";
 import { appInfo } from "./app-info";
 import { useRoute, useRouter } from "vue-router";
@@ -18,6 +18,8 @@ import DatabasesPage from "./DatabasesPage.vue";
 import SettingsPage from "./SettingsPage.vue";
 import MaintenancePage from "./MaintenancePage.vue";
 import BackupsPage from "./BackupsPage.vue";
+import UsersPage from "./UsersPage.vue";
+import AuthSetup from "./AuthSetup.vue";
 import type { Connection as InstanceConnection } from "./feature-api";
 
 type DatabaseRow = Database;
@@ -44,11 +46,11 @@ const savedProfiles = loadProfiles();
 const profiles = ref<ConnectionProfile[]>(savedProfiles);
 const profileName = ref(localStorage.getItem("etsdb-active-profile") || "本地实例");
 const instanceName = ref(profileName.value);
-const apiBase = ref(localStorage.getItem("etsdb-api-base") || "http://127.0.0.1:8080");
+const apiBase = ref(localStorage.getItem("etsdb-api-base") || "http://127.0.0.1:8381");
 const authUsername = ref(localStorage.getItem("etsdb-auth-username") || "");
 const authPassword = ref("");
 const authToken = ref("");
-const authMode = ref<"anonymous" | "basic" | "token">(authUsername.value ? "basic" : "anonymous");
+const authMode = ref<"anonymous" | "basic" | "token">(savedProfiles.find(profile => profile.name === profileName.value)?.authMode ?? (authUsername.value ? "basic" : "anonymous"));
 const instanceConnection = ref<InstanceConnection>([apiBase.value, authUsername.value, "", ""]);
 const connected = ref(false);
 const busy = ref(false);
@@ -61,8 +63,21 @@ const stats = ref<Record<string, unknown>>({});
 const lastUpdated = ref("");
 const errorMessage = ref("");
 const statsError = ref("");
+const canManageUsers = ref(false);
+const canInitializeAuth = ref(false);
+const externalAuth = ref(false);
+const initializingAuth = ref(false);
+const initializeError = ref("");
+const initialSecret = ref("");
+const initialAdminName = ref("");
+const initialSecretDialog = ref(false);
+const generatedTokenSecret = ref("");
+const generatedTokenDialog = ref(false);
+const accessLoaded = ref(false);
+const accessError = ref("");
 const searchText = ref("");
 let refreshSequence = 0;
+let connectionEpoch = 0;
 const route = useRoute();
 const router = useRouter();
 const activeRouteName = computed(() => {
@@ -76,6 +91,7 @@ const isOverview = computed(() => activeRouteName.value === "overview");
 
 function navigateTo(name: string) {
   const target = navRoutes.find((item) => item.label === name || item.name === name);
+  if (target?.name === "users" && !canManageUsers.value) return;
   if (target) router.push({ name: target.name });
 }
 
@@ -127,14 +143,16 @@ const operationRows = computed(() => {
 const totalRequests = computed(() => operationRows.value.reduce((total, row) => total + row.count, 0));
 
 async function refreshData() {
+  if (initializingAuth.value) return;
   const sequence = ++refreshSequence;
   busy.value = true;
   errorMessage.value = "";
   statsError.value = "";
+  accessError.value = "";
   try {
     const connection = instanceConnection.value;
     const health = await Service.health(...connection);
-    const [databaseList, instanceStats] = await Promise.all([
+    const [databaseList, instanceStats, userAccess] = await Promise.all([
       Service.databases(...connection),
       Service.stats(...connection).catch((error) => {
         if (sequence === refreshSequence) {
@@ -145,15 +163,35 @@ async function refreshData() {
         }
         return {};
       }),
+      Service.capabilities(...connection).then(async (capabilities) => {
+        if (!capabilities.user_management.builtin) return { manage: false, initialize: false, external: capabilities.authentication.provider === "custom" };
+        if (capabilities.authentication.required === false) return { manage: false, initialize: true, external: false };
+        const permissions = await Service.permissions(...connection, "", "");
+        return { manage: (permissions ?? []).includes("auth.users.read"), initialize: false, external: false };
+      }).catch((error) => {
+        if (sequence === refreshSequence) accessError.value = error instanceof Error ? error.message : "用户管理能力查询失败";
+        if (/HTTP (401|403)\b/.test(String(error))) return { manage: false, initialize: false, external: false };
+        return null;
+      }),
     ]);
     if (sequence !== refreshSequence) return;
     connected.value = health.status === "ok";
+    if (userAccess) {
+      canManageUsers.value = userAccess.manage;
+      canInitializeAuth.value = userAccess.initialize;
+      externalAuth.value = userAccess.external;
+      accessLoaded.value = true;
+    }
     databases.value = (databaseList || []) as DatabaseRow[];
     stats.value = (instanceStats || {}) as Record<string, unknown>;
     lastUpdated.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch (error) {
     if (sequence !== refreshSequence) return;
     connected.value = false;
+    canManageUsers.value = false;
+    canInitializeAuth.value = false;
+    externalAuth.value = false;
+    accessLoaded.value = true;
     databases.value = [];
     stats.value = {};
     errorMessage.value = error instanceof Error ? error.message : "连接失败，请检查服务地址";
@@ -163,6 +201,13 @@ async function refreshData() {
 }
 
 function saveConnection() {
+  connectionEpoch++;
+  initializingAuth.value = false;
+  initializeError.value = "";
+  initialSecret.value = "";
+  initialSecretDialog.value = false;
+  generatedTokenSecret.value = "";
+  generatedTokenDialog.value = false;
   apiBase.value = apiBase.value.trim().replace(/\/$/, "");
   if (authMode.value === "anonymous") {
     authUsername.value = "";
@@ -181,6 +226,11 @@ function saveConnection() {
   localStorage.setItem("etsdb-api-base", apiBase.value);
   localStorage.setItem("etsdb-auth-username", authUsername.value);
   connected.value = false;
+  canManageUsers.value = false;
+  canInitializeAuth.value = false;
+  externalAuth.value = false;
+  accessLoaded.value = false;
+  accessError.value = "";
   databases.value = [];
   stats.value = {};
   instanceName.value = profile.name;
@@ -189,10 +239,66 @@ function saveConnection() {
   refreshData();
 }
 
+async function initializeAuth(name: string) {
+  if (!connected.value || !canInitializeAuth.value || initializingAuth.value) return;
+  const epoch = connectionEpoch;
+  const connection: InstanceConnection = [...instanceConnection.value];
+  initializingAuth.value = true;
+  initializeError.value = "";
+  refreshSequence++;
+  busy.value = false;
+  try {
+    const created = await Service.initializeAuth(...connection, name);
+    if (epoch !== connectionEpoch) return;
+    completeAuthSetup(created, connection);
+  } catch (error) {
+    if (epoch === connectionEpoch) initializeError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (epoch === connectionEpoch) {
+      initializingAuth.value = false;
+      refreshData();
+    }
+  }
+}
+
+function completeAuthSetup(created: InitializedIdentity, connection: InstanceConnection) {
+  if (!connection.every((value, index) => value === instanceConnection.value[index])) return;
+  apiBase.value = connection[0];
+  profileName.value = instanceName.value;
+  authMode.value = "token";
+  authUsername.value = "";
+  authPassword.value = "";
+  authToken.value = created.secret;
+  saveConnection();
+  initialAdminName.value = created.user.name;
+  initialSecret.value = created.secret;
+  initialSecretDialog.value = true;
+}
+
+async function copyInitialSecret() {
+  try { await navigator.clipboard.writeText(initialSecret.value); ElMessage.success("Token 已复制"); }
+  catch { ElMessage.info("请从文本框手动复制 Token"); }
+}
+
+function showGeneratedToken(secret: string) {
+  generatedTokenSecret.value = secret;
+  generatedTokenDialog.value = true;
+}
+
+async function copyGeneratedToken() {
+  try { await navigator.clipboard.writeText(generatedTokenSecret.value); ElMessage.success("Token 已复制"); }
+  catch { ElMessage.info("请从文本框手动复制 Token"); }
+}
+
 function createDatabase() {
   createDatabaseDialog.value = true;
 }
 
+watch([() => route.name, canManageUsers, accessLoaded], () => {
+  if (route.name === "users" && accessLoaded.value && !canManageUsers.value) {
+    router.replace({ name: "settings" });
+  }
+});
 onMounted(refreshData);
 </script>
 
@@ -222,6 +328,7 @@ onMounted(refreshData);
         <el-menu-item index="backups"><el-icon><FolderOpened /></el-icon><span>备份与恢复</span></el-menu-item>
         <el-menu-item index="maintenance"><el-icon><Tools /></el-icon><span>维护任务</span></el-menu-item>
         <el-menu-item index="settings"><el-icon><Operation /></el-icon><span>服务设置</span></el-menu-item>
+        <el-menu-item v-if="canManageUsers" index="users"><el-icon><Setting /></el-icon><span>用户与凭据</span></el-menu-item>
       </el-menu>
 
       <div class="sidebar-bottom">
@@ -233,7 +340,7 @@ onMounted(refreshData);
       </div>
     </aside>
 
-    <main class="main-area">
+    <main class="main-area" :class="{ 'has-auth-notice': connected && (canInitializeAuth || externalAuth) }">
       <header class="topbar">
         <div class="topbar-leading">
           <el-button class="collapse-button topbar-collapse-button" text :aria-expanded="!isSidebarCollapsed" :aria-label="isSidebarCollapsed ? '展开菜单' : '折叠菜单'" :title="isSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'" @click="isSidebarCollapsed = !isSidebarCollapsed">
@@ -256,6 +363,9 @@ onMounted(refreshData);
           </nav>
         </div>
       </header>
+      <el-alert v-if="accessError" :title="accessError" type="warning" :closable="false" show-icon />
+      <AuthSetup v-if="connected && canInitializeAuth" :pending="initializingAuth" :error="initializeError" @initialize="initializeAuth" />
+      <el-alert v-if="connected && externalAuth" class="auth-provider-notice" title="此实例使用外部认证，管理员和访问凭据由服务端应用配置。如需在 Studio 中创建管理员，请在服务端启用 ETSDB 内置认证。" type="info" :closable="false" show-icon />
 
       <section v-if="isOverview" class="page-content overview-page">
         <div class="page-heading">
@@ -335,6 +445,7 @@ onMounted(refreshData);
       <SettingsPage v-else-if="activeRouteName === 'settings'" :connection="instanceConnection" :connected="connected" />
       <MaintenancePage v-else-if="activeRouteName === 'maintenance'" :connection="instanceConnection" :connected="connected" :databases="databases" />
       <BackupsPage v-else-if="activeRouteName === 'backups'" :connection="instanceConnection" :connected="connected" :databases="databases" @refresh="refreshData" />
+      <UsersPage v-else-if="activeRouteName === 'users' && canManageUsers" :connection="instanceConnection" :connected="connected" :databases="databases" @refresh-access="refreshData" @token-created="showGeneratedToken" />
 
     </main>
 
@@ -357,7 +468,7 @@ onMounted(refreshData);
         <el-form-item label="已保存的实例" v-if="profiles.length"><el-select v-model="profileName" filterable allow-create default-first-option placeholder="选择或输入配置名称" @change="applyProfile"><el-option v-for="profile in profiles" :key="profile.name" :label="profile.name" :value="profile.name" /></el-select></el-form-item>
         <el-form-item v-else label="配置名称"><el-input v-model="profileName" placeholder="例如 本地开发实例" /></el-form-item>
         <el-form-item v-if="profiles.length" label="配置名称"><el-input v-model="profileName" placeholder="为当前连接命名" /></el-form-item>
-        <el-form-item label="服务地址"><el-input v-model="apiBase" placeholder="http://127.0.0.1:8080" @keyup.enter="saveConnection"><template #prefix><el-icon><Connection /></el-icon></template></el-input></el-form-item>
+        <el-form-item label="服务地址"><el-input v-model="apiBase" placeholder="http://127.0.0.1:8381" @keyup.enter="saveConnection"><template #prefix><el-icon><Connection /></el-icon></template></el-input></el-form-item>
         <el-form-item label="认证方式">
           <el-segmented
             v-model="authMode"
@@ -374,10 +485,26 @@ onMounted(refreshData);
       <template #footer><el-button @click="connectionDialog = false">取消</el-button><el-button type="primary" class="primary-button" :loading="busy" @click="saveConnection">连接实例</el-button></template>
     </el-dialog>
 
+    <el-dialog v-model="initialSecretDialog" title="保存管理员 Token" width="650px" :close-on-click-modal="false" @closed="initialSecret = ''">
+      <p>管理员“{{ initialAdminName }}”已创建，当前会话已自动使用此 Token 连接。</p>
+      <p>完整 Token 只显示这一次，请复制保存，重新打开 Studio 时需要使用。</p>
+      <el-input :model-value="initialSecret" readonly type="textarea" :rows="3" />
+      <template #footer><el-button @click="initialSecretDialog = false">关闭</el-button><el-button type="primary" @click="copyInitialSecret">复制 Token</el-button></template>
+    </el-dialog>
+
     <CreateDatabaseDialog v-model="createDatabaseDialog" :connection="instanceConnection" @created="refreshData" />
+    <el-dialog v-model="generatedTokenDialog" title="保存新 Token" width="650px" :close-on-click-modal="false" @closed="generatedTokenSecret = ''">
+      <p>完整 Token 只显示这一次。请复制并保存到客户端，关闭后无法再次查看。</p>
+      <el-input :model-value="generatedTokenSecret" readonly type="textarea" :rows="3" />
+      <template #footer><el-button @click="generatedTokenDialog = false">关闭</el-button><el-button type="primary" @click="copyGeneratedToken">复制 Token</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .crumb-chevron { color: #b5becb; font-size: 14px; }
+.main-area.has-auth-notice { display: flex; flex-direction: column; height: 100vh; }
+.has-auth-notice > .topbar { flex-shrink: 0; }
+.has-auth-notice > .page-content { flex: 1; min-height: 0; height: auto; width: 100%; }
+.auth-provider-notice { flex-shrink: 0; width: auto; margin: 12px 28px 0; }
 </style>

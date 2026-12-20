@@ -3,4 +3,6 @@ node_modules/
 /build/
 /.mygo/
 mygo_windows_*.syso
+/go.work
+/go.work.sum
 /README.md
